@@ -116,11 +116,12 @@ pub use switch::Switch;
 pub(crate) use syntax::{Syntax, syntax_of};
 pub use tags::TagInput;
 pub(crate) use text::{
-    Backspace, Copy, Cut, Delete, DeleteWordLeft, Down, Enter, Redo, Submit, Undo, Up, bind_keys,
+    Backspace, Delete, DeleteWordLeft, Down, Enter, Redo, Submit, Undo, Up, bind_keys,
     from_utf16, to_utf16,
 };
 pub use text::{
-    Highlight, History, InputEvent, TextInput, TextInputOwner, set_input_owner_reporter,
+    Copy, Cut, Highlight, History, InputEvent, Paste, SelectAll, TextInput, TextInputOwner,
+    set_input_owner_reporter,
 };
 pub use transfer::TransferList;
 pub use unit::UnitInput;
