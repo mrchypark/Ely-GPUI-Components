@@ -116,8 +116,8 @@ pub use switch::Switch;
 pub(crate) use syntax::{Syntax, syntax_of};
 pub use tags::TagInput;
 pub(crate) use text::{
-    Backspace, Delete, DeleteWordLeft, Down, Enter, Redo, Submit, Undo, Up, bind_keys,
-    from_utf16, to_utf16,
+    Backspace, Delete, DeleteWordLeft, Down, Enter, Redo, Submit, Undo, Up, bind_keys, from_utf16,
+    to_utf16,
 };
 pub use text::{
     Copy, Cut, Highlight, History, InputEvent, Paste, SelectAll, TextInput, TextInputOwner,
