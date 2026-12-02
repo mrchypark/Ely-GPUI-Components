@@ -7,7 +7,7 @@ use jiff::{Timestamp, civil::date, tz::TimeZone};
 use super::{press, settle, setup, tab_to};
 use crate::{
     data_display::Avatar,
-    messaging::{ChatMessage, Delivery, MessageThread, ReadReceipt, ThreadPanel},
+    messaging::{ChatMessage, Delivery, MentionText, MessageThread, ReadReceipt, ThreadPanel},
     theme::Theme,
 };
 
@@ -206,4 +206,58 @@ fn a_panel_without_replies_draws_no_rule(cx: &mut TestAppContext) {
 #[should_panic(expected = "only a read message has readers")]
 fn only_a_read_message_has_readers() {
     let _ = ReadReceipt::new(Delivery::Delivered).readers([Avatar::new("a", "Ana")]);
+}
+
+struct InteractiveMessage {
+    replied: usize,
+    deleted: usize,
+    mentioned: Option<String>,
+}
+
+impl Render for InteractiveMessage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_reply = cx.entity();
+        let on_delete = cx.entity();
+        let on_mention = cx.entity();
+        div().size_full().child(
+            ChatMessage::new("m1", "Jiwon", at(0))
+                .sender_id("user-1")
+                .zone(TimeZone::UTC)
+                .grouped(false)
+                .on_reply(move |_, cx| on_reply.update(cx, |host, _| host.replied += 1))
+                .on_delete(move |_, cx| on_delete.update(cx, |host, _| host.deleted += 1))
+                .child(
+                    MentionText::new("m1-body", "Hello @지원 please check!").on_mention(
+                        move |handle, _, cx| {
+                            let handle = handle.to_string();
+                            on_mention.update(cx, |host, _| host.mentioned = Some(handle));
+                        },
+                    ),
+                ),
+        )
+    }
+}
+
+#[gpui::test]
+fn chat_message_renders_mentions_and_action_buttons(cx: &mut TestAppContext) {
+    setup(cx);
+    let (host, cx) = cx.add_window_view(|_, _| InteractiveMessage {
+        replied: 0,
+        deleted: 0,
+        mentioned: None,
+    });
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+
+    let mention = cx
+        .debug_bounds("mention-pill 지원")
+        .expect("unicode mention pill");
+    cx.simulate_mouse_down(mention.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(mention.center(), MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        host.read_with(cx, |host, _| host.mentioned.clone()),
+        Some("지원".to_string())
+    );
+    assert!(cx.debug_bounds("message m1").is_some());
 }

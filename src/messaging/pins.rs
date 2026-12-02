@@ -10,6 +10,7 @@ use crate::{
     buttons::{ButtonVariant, IconButton},
     data_display::Avatar,
     forms::OnValue,
+    i18n,
     lists::{ListItem, SelectableList},
     primitives::IconName,
     theme::{ActiveTheme, AvatarSize, ControlSize, TextSize},
@@ -105,7 +106,7 @@ impl RenderOnce for PinnedMessages {
                             )
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .tooltip("Unpin")
+                            .tooltip(i18n::text(cx, "messaging.unpin", &[]))
                             .on_click(move |_, window, cx| {
                                 log::info!("pinned messages: unpin {key}");
                                 unpin(&key, window, cx)
@@ -148,7 +149,7 @@ impl RenderOnce for PinnedMessages {
                 .py_4()
                 .text_size(theme.text_size(TextSize::Sm))
                 .text_color(colors.fg_muted)
-                .child("Nothing pinned yet.")
+                .child(i18n::text(cx, "messaging.nothing_pinned", &[]))
         });
         div()
             .debug_selector(|| "pinned-messages".into())
@@ -165,7 +166,7 @@ impl RenderOnce for PinnedMessages {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.fg)
-                            .child("Pinned"),
+                            .child(i18n::text(cx, "messaging.pinned", &[])),
                     )
                     .child(
                         div()

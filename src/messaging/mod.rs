@@ -4,6 +4,7 @@ mod gifs;
 mod header;
 mod incoming;
 mod members;
+mod mentions;
 mod messages;
 mod people;
 mod pins;
@@ -16,12 +17,14 @@ mod tiles;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
 
+pub use crate::overlays::DeleteMessageDialog;
 pub use call::{CallControls, HuddleIndicator, VoiceCallBar};
 pub use channels::{ChannelItem, ChannelList, ChatRow, DirectMessageItem};
 pub use gifs::{Gif, GifPicker, Gifs};
 pub use header::ChannelHeader;
 pub use incoming::IncomingCallDialog;
 pub use members::{Member, MemberList};
+pub use mentions::MentionText;
 pub use messages::{ChatMessage, UnreadDivider};
 pub use people::{OnlineStatus, UserProfileCard};
 pub use pins::{PinnedMessage, PinnedMessages};

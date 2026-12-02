@@ -55,6 +55,10 @@ pub struct UserProfileCard {
     name: SharedString,
     presence: Presence,
     picture: Option<ImageSource>,
+    handle: Option<SharedString>,
+    role: Option<SharedString>,
+    account_type: Option<SharedString>,
+    joined: Option<SharedString>,
     title: Option<SharedString>,
     status: Option<SharedString>,
     zone: Option<TimeZone>,
@@ -73,6 +77,10 @@ impl UserProfileCard {
             name: name.into(),
             presence,
             picture: None,
+            handle: None,
+            role: None,
+            account_type: None,
+            joined: None,
             title: None,
             status: None,
             zone: None,
@@ -83,6 +91,26 @@ impl UserProfileCard {
 
     pub fn picture(mut self, source: impl Into<ImageSource>) -> Self {
         self.picture = Some(source.into());
+        self
+    }
+
+    pub fn handle(mut self, handle: impl Into<SharedString>) -> Self {
+        self.handle = Some(handle.into());
+        self
+    }
+
+    pub fn role(mut self, role: impl Into<SharedString>) -> Self {
+        self.role = Some(role.into());
+        self
+    }
+
+    pub fn account_type(mut self, account_type: impl Into<SharedString>) -> Self {
+        self.account_type = Some(account_type.into());
+        self
+    }
+
+    pub fn joined(mut self, joined: impl Into<SharedString>) -> Self {
+        self.joined = Some(joined.into());
         self
     }
 
@@ -199,11 +227,20 @@ impl RenderOnce for UserProfileCard {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(colors.fg),
                             )
+                            .children(
+                                self.handle
+                                    .map(|handle| line(handle).text_color(colors.fg_muted)),
+                            )
                             .child(OnlineStatus::new(self.presence)),
                     ),
             )
             .when(
-                self.title.is_some() || self.status.is_some() || local.is_some(),
+                self.title.is_some()
+                    || self.role.is_some()
+                    || self.account_type.is_some()
+                    || self.joined.is_some()
+                    || self.status.is_some()
+                    || local.is_some(),
                 |card| {
                     card.child(
                         div()
@@ -213,6 +250,15 @@ impl RenderOnce for UserProfileCard {
                             .children(
                                 self.title
                                     .map(|title| line(title).text_color(colors.fg_muted)),
+                            )
+                            .children(self.role.map(|role| line(role).text_color(colors.fg_muted)))
+                            .children(
+                                self.account_type
+                                    .map(|kind| line(kind).text_color(colors.fg_muted)),
+                            )
+                            .children(
+                                self.joined
+                                    .map(|joined| line(joined).text_color(colors.fg_muted)),
                             )
                             .children(self.status.map(|status| line(status).text_color(colors.fg)))
                             .children(local),

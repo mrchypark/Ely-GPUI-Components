@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// The row a message sits in: its severity's icon on a quiet disc, then the text.
-fn said(
+pub(super) fn said(
     id: &ElementId,
     severity: Option<Severity>,
     message: SharedString,

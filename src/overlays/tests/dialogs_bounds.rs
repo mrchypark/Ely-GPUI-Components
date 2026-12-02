@@ -3,7 +3,7 @@ use crate::{
     buttons::Button,
     forms::{Input, TextInput},
     layout::reveal_when_focused_in_bounds,
-    overlays::{AlertDialog, ConfirmDialog, Dialog, PromptDialog},
+    overlays::{AlertDialog, ConfirmDialog, DeleteMessageDialog, Dialog, PromptDialog},
     primitives::{FocusScope, Severity},
     theme::Theme,
 };
@@ -419,3 +419,50 @@ fn a_very_short_form_scrolls_its_actions_instead_of_clipping_inputs(cx: &mut Tes
 }
 
 mod collapse;
+
+struct DeleteStage {
+    events: Vec<&'static str>,
+}
+
+impl Render for DeleteStage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_me = cx.entity();
+        let on_all = cx.entity();
+        let on_close = cx.entity();
+        div().size_full().child(
+            DeleteMessageDialog::new("delete-msg", move |_, cx| {
+                on_close.update(cx, |s, _| s.events.push("close"))
+            })
+            .message("Delete this message?")
+            .on_delete_for_me(move |_, cx| on_me.update(cx, |s, _| s.events.push("for_me")))
+            .on_delete_for_everyone(move |_, cx| {
+                on_all.update(cx, |s, _| s.events.push("for_everyone"))
+            }),
+        )
+    }
+}
+
+#[gpui::test]
+fn delete_message_dialog_fires_two_tier_actions(cx: &mut TestAppContext) {
+    cx.update(Theme::init);
+    let (view, cx) = cx.add_window_view(|_, _| DeleteStage { events: Vec::new() });
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+
+    let me = cx
+        .debug_bounds("delete-message-for-me")
+        .expect("for me button");
+    click(f32::from(me.center().x), f32::from(me.center().y), cx);
+    let everyone = cx
+        .debug_bounds("delete-message-for-everyone")
+        .expect("for everyone button");
+    click(
+        f32::from(everyone.center().x),
+        f32::from(everyone.center().y),
+        cx,
+    );
+    assert_eq!(
+        view.read_with(cx, |s, _| s.events.clone()),
+        ["close", "for_me", "close", "for_everyone"]
+    );
+}

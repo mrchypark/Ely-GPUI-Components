@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ElementId, FontWeight, ImageSource, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Window, div, prelude::*, relative, rems,
@@ -6,49 +8,77 @@ use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use smallvec::SmallVec;
 
 use crate::{
-    data_display::Avatar,
+    buttons::{ButtonVariant, IconButton},
+    data_display::{Avatar, Tone},
+    forms::Run,
+    i18n,
+    lists::{SwipeAction, SwipeableListItem},
     menus::{ContextMenu, Menu},
-    theme::{ActiveTheme, AvatarSize, Radius, TextSize},
+    primitives::IconName,
+    theme::{ActiveTheme, AvatarSize, ControlSize, Radius, TextSize},
     typography::{Ellipsis, LEADING, format},
 };
 
 /// How long after one message the next by the same author joins its run.
 const RUN: SignedDuration = SignedDuration::from_mins(5);
 
-/// Whether `next` joins the run of `before`: the same author, the same day in `zone`, within five minutes.
-fn continues(before: (&str, Timestamp), next: (&str, Timestamp), zone: &TimeZone) -> bool {
-    let gap = next.1.duration_since(before.1);
+/// Whether `next` joins the run of `before`: the same sender (by `sender_id` when both carry one, else `author`), the same day in `zone`, within five minutes.
+fn continues(
+    before: (Option<&str>, &str, Timestamp),
+    next: (Option<&str>, &str, Timestamp),
+    zone: &TimeZone,
+) -> bool {
+    let same_sender = match (before.0, next.0) {
+        (Some(a), Some(b)) => a == b,
+        _ => before.1 == next.1,
+    };
+    let gap = next.2.duration_since(before.2);
     let day = |at: Timestamp| at.to_zoned(zone.clone()).date();
-    before.0 == next.0 && gap >= SignedDuration::ZERO && gap <= RUN && day(before.1) == day(next.1)
+    same_sender && gap >= SignedDuration::ZERO && gap <= RUN && day(before.2) == day(next.2)
 }
 
 /// A message in a chat: the author's picture, name and time over the words. After a message by the same author within five minutes, only the words, with the time in the gutter on hover. Reactions and a thread go in the footer.
 #[derive(IntoElement)]
 pub struct ChatMessage {
     id: ElementId,
+    sender_id: Option<SharedString>,
     author: SharedString,
     at: Timestamp,
     picture: Option<ImageSource>,
-    after: Option<(SharedString, Timestamp)>,
+    after: Option<(Option<SharedString>, SharedString, Timestamp)>,
+    grouped: Option<bool>,
     zone: Option<TimeZone>,
     body: SmallVec<[AnyElement; 2]>,
     footer: Option<AnyElement>,
     menu: Option<Menu>,
+    on_reply: Option<Run>,
+    on_delete: Option<Run>,
+    on_swipe_reply: Option<Run>,
 }
 
 impl ChatMessage {
     pub fn new(id: impl Into<ElementId>, author: impl Into<SharedString>, at: Timestamp) -> Self {
         Self {
             id: id.into(),
+            sender_id: None,
             author: author.into(),
             at,
             picture: None,
             after: None,
+            grouped: None,
             zone: None,
             body: SmallVec::new(),
             footer: None,
             menu: None,
+            on_reply: None,
+            on_delete: None,
+            on_swipe_reply: None,
         }
+    }
+
+    pub fn sender_id(mut self, sender_id: impl Into<SharedString>) -> Self {
+        self.sender_id = Some(sender_id.into());
+        self
     }
 
     pub fn picture(mut self, source: impl Into<ImageSource>) -> Self {
@@ -58,7 +88,24 @@ impl ChatMessage {
 
     /// The message before this one, by its author and time.
     pub fn after(mut self, author: impl Into<SharedString>, at: Timestamp) -> Self {
-        self.after = Some((author.into(), at));
+        self.after = Some((None, author.into(), at));
+        self
+    }
+
+    /// The message before this one, by its sender ID, author, and time.
+    pub fn after_sender(
+        mut self,
+        sender_id: impl Into<SharedString>,
+        author: impl Into<SharedString>,
+        at: Timestamp,
+    ) -> Self {
+        self.after = Some((Some(sender_id.into()), author.into(), at));
+        self
+    }
+
+    /// Explicit override for speaker grouping (collapses avatar and author header).
+    pub fn grouped(mut self, grouped: bool) -> Self {
+        self.grouped = Some(grouped);
         self
     }
 
@@ -78,6 +125,22 @@ impl ChatMessage {
         self.menu = Some(menu);
         self
     }
+
+    pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_reply = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_delete(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_delete = Some(Rc::new(handler));
+        self
+    }
+
+    /// Wraps the message in a swipeable row that reveals a Reply action.
+    pub fn on_swipe_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_swipe_reply = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl ParentElement for ChatMessage {
@@ -93,8 +156,14 @@ impl RenderOnce for ChatMessage {
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("chat message"));
-        let joined = self.after.as_ref().is_some_and(|(author, then)| {
-            continues((author, *then), (&self.author, self.at), &zone)
+        let joined = self.grouped.unwrap_or_else(|| {
+            self.after.as_ref().is_some_and(|(sid, author, then)| {
+                continues(
+                    (sid.as_deref(), author, *then),
+                    (self.sender_id.as_deref(), &self.author, self.at),
+                    &zone,
+                )
+            })
         });
         let time = format::datetime(self.at, &zone, "%H:%M").expect("a fixed pattern formats");
         let group = SharedString::from(format!("chat-message-{}", self.id));
@@ -150,6 +219,39 @@ impl RenderOnce for ChatMessage {
                 )
         });
         let named = self.id.clone();
+        let actions = (self.on_reply.is_some() || self.on_delete.is_some()).then(|| {
+            let reply_label = i18n::text(cx, "messaging.reply", &[]);
+            let delete_label = i18n::text(cx, "messaging.delete", &[]);
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(!theme.touch_mode, |bar| {
+                    bar.invisible()
+                        .group_hover(group.clone(), |style| style.visible())
+                })
+                .when_some(self.on_reply, |bar, on_reply| {
+                    let named = self.id.clone();
+                    bar.child(
+                        IconButton::new((named.clone(), "reply"), IconName::Reply)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .tooltip(reply_label)
+                            .on_click(move |_, window, cx| on_reply(window, cx)),
+                    )
+                })
+                .when_some(self.on_delete, |bar, on_delete| {
+                    let named = self.id.clone();
+                    bar.child(
+                        IconButton::new((named.clone(), "delete"), IconName::Trash2)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .tooltip(delete_label)
+                            .on_click(move |_, window, cx| on_delete(window, cx)),
+                    )
+                })
+        });
         let row = div()
             .id(self.id.clone())
             .debug_selector(move || format!("message {named}"))
@@ -186,7 +288,21 @@ impl RenderOnce for ChatMessage {
                     )
                     .children(self.footer.map(|footer| div().pt_1().child(footer))),
             )
+            .children(actions)
             .into_any_element();
+        let row = match self.on_swipe_reply {
+            Some(on_swipe_reply) => SwipeableListItem::new((self.id.clone(), "swipe"), row)
+                .action(
+                    SwipeAction::new(
+                        i18n::text(cx, "messaging.reply", &[]),
+                        IconName::Reply,
+                        move |window, cx| on_swipe_reply(window, cx),
+                    )
+                    .tone(Tone::Accent),
+                )
+                .into_any_element(),
+            None => row,
+        };
         // Open message menus by right-click or long-press when hover is unavailable.
         match self.menu {
             Some(menu) => ContextMenu::new((self.id.clone(), "context-menu"), menu)
@@ -223,7 +339,7 @@ impl RenderOnce for UnreadDivider {
                     .text_size(theme.text_size(TextSize::Xs))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(danger)
-                    .child("New"),
+                    .child(i18n::text(cx, "messaging.unread_new", &[])),
             )
     }
 }
@@ -244,7 +360,13 @@ mod tests {
 
     #[test]
     fn a_run_holds_one_author_for_five_minutes_of_a_day() {
-        let joins = |before, next| continues(before, next, &TimeZone::UTC);
+        let joins = |before: (&str, Timestamp), next: (&str, Timestamp)| {
+            continues(
+                (None, before.0, before.1),
+                (None, next.0, next.1),
+                &TimeZone::UTC,
+            )
+        };
         assert!(joins(("Ana", at(9, 0, 0)), ("Ana", at(9, 4, 59))));
         assert!(joins(("Ana", at(9, 0, 0)), ("Ana", at(9, 5, 0))));
         assert!(!joins(("Ana", at(9, 0, 0)), ("Ana", at(9, 5, 1))));
@@ -258,5 +380,18 @@ mod tests {
             !joins(("Ana", at(23, 58, 0)), ("Ana", midnight)),
             "a new day starts a new run"
         );
+        assert!(
+            !continues(
+                (Some("u1"), "Kim", at(9, 0, 0)),
+                (Some("u2"), "Kim", at(9, 1, 0)),
+                &TimeZone::UTC
+            ),
+            "different sender IDs with the same display name never merge"
+        );
+        assert!(continues(
+            (Some("u1"), "Kim", at(9, 0, 0)),
+            (Some("u1"), "Kim", at(9, 1, 0)),
+            &TimeZone::UTC
+        ));
     }
 }

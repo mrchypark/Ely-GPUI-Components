@@ -271,3 +271,73 @@ fn files_over_the_composer_raise_the_veil(cx: &mut TestAppContext) {
         "files over the composer raise the veil"
     );
 }
+
+struct MentionCompose {
+    field: Entity<TextInput>,
+    mentions: Vec<SharedString>,
+    typing: Vec<bool>,
+    quote_removed: bool,
+}
+
+impl Render for MentionCompose {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_mention = cx.entity();
+        let on_typing = cx.entity();
+        let on_remove = cx.entity();
+        div().size_full().child(
+            PromptInput::new("mention-compose", &self.field, |_, _| {})
+                .mentions(
+                    [Choice::new("alice", "Alice"), Choice::new("bob", "Bob")],
+                    move |value, _, cx| {
+                        on_mention.update(cx, |host, _| host.mentions.push(value.clone()))
+                    },
+                )
+                .on_typing(move |typing, _, cx| {
+                    on_typing.update(cx, |host, _| host.typing.push(typing))
+                })
+                .reply_quote("quote-1", "Alice", "Original message", move |_, cx| {
+                    on_remove.update(cx, |host, _| host.quote_removed = true)
+                })
+                .single_line(true),
+        )
+    }
+}
+
+#[gpui::test]
+fn mentions_insert_handle_and_typing_callback_fires(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Theme::init(cx);
+        Theme::update(cx, |theme| theme.reduced_motion = true);
+        forms::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|window, cx| MentionCompose {
+        field: cx.new(|cx| TextInput::new(window, cx).multi_line(1, 4)),
+        mentions: Vec::new(),
+        typing: Vec::new(),
+        quote_removed: false,
+    });
+    cx.update(|window, cx| {
+        window.activate_window();
+        let field = host.read(cx).field.focus_handle(cx);
+        window.focus(&field, cx);
+    });
+    settle(cx);
+
+    cx.simulate_input("@al");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    assert_eq!(
+        host.read_with(cx, |host, cx| host.field.read(cx).text().to_string()),
+        "@alice "
+    );
+    assert_eq!(
+        host.read_with(cx, |host, _| host.mentions.clone()),
+        vec![SharedString::from("alice")]
+    );
+    assert_eq!(
+        host.read_with(cx, |host, _| host.typing.clone()),
+        vec![true]
+    );
+}

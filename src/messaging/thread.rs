@@ -11,6 +11,7 @@ use crate::{
     buttons::{ButtonVariant, IconButton},
     data_display::{Avatar, AvatarGroup},
     forms::Run,
+    i18n,
     layout::on_axis,
     primitives::{Divider, FocusRing, IconName},
     theme::{ActiveTheme, AvatarSize, ControlSize, Radius, TextSize},
@@ -59,11 +60,11 @@ impl RenderOnce for MessageThread {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
-        let count = format::plural(self.replies as u64, "reply", "replies");
-        let when = format!(
-            "Last reply {}",
-            format::relative(self.last, Timestamp::now())
-        );
+        let one = i18n::text(cx, "messaging.reply_singular", &[]);
+        let many = i18n::text(cx, "messaging.reply_plural", &[]);
+        let count = format::plural(self.replies as u64, &one, &many);
+        let relative = format::relative(self.last, Timestamp::now());
+        let when = i18n::text(cx, "messaging.last_reply", &[("when", &relative)]);
         let id = self.id.clone();
         div()
             .id(self.id)
@@ -168,7 +169,7 @@ impl RenderOnce for ThreadPanel {
             IconButton::new((self.id.clone(), "close"), IconName::X)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
-                .tooltip("Close thread")
+                .tooltip(i18n::text(cx, "messaging.close_thread", &[]))
                 .on_click(move |_, window, cx| {
                     log::info!("thread panel {id}: close");
                     close(window, cx)
@@ -196,7 +197,7 @@ impl RenderOnce for ThreadPanel {
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.fg)
-                            .child("Thread"),
+                            .child(i18n::text(cx, "messaging.thread", &[])),
                     )
                     .children(self.chat.map(|chat| {
                         div()
@@ -209,15 +210,13 @@ impl RenderOnce for ThreadPanel {
             )
             .children(close.map(|close| div().flex_none().child(close)));
         let rule = (count > 0).then(|| {
+            let one = i18n::text(cx, "messaging.reply_singular", &[]);
+            let many = i18n::text(cx, "messaging.reply_plural", &[]);
             div()
                 .debug_selector(|| "thread-replies".into())
                 .px_3()
                 .py_1()
-                .child(Divider::horizontal().label(format::plural(
-                    count as u64,
-                    "reply",
-                    "replies",
-                )))
+                .child(Divider::horizontal().label(format::plural(count as u64, &one, &many)))
         });
         let body = on_axis(
             div()
