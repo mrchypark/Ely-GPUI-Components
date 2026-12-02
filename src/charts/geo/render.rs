@@ -15,9 +15,9 @@ pub(super) fn region_paths(
     origin: Point<Pixels>,
     border: Pixels,
 ) -> (PathBuilder, PathBuilder) {
-    let mut fill_path = PathBuilder::fill().with_style(gpui::PathStyle::Fill(
-        gpui::FillOptions::default().with_fill_rule(gpui::FillRule::EvenOdd),
-    ));
+    let mut fill_path = PathBuilder::fill().with_style(gpui::PathStyle::Fill(gpui::FillOptions {
+        fill_rule: gpui::FillRule::EvenOdd,
+    }));
     let mut edge_path = PathBuilder::stroke(border);
     for ring in rings.iter().filter(|ring| ring.len() >= 3) {
         for path in [&mut fill_path, &mut edge_path] {

@@ -57,20 +57,13 @@ fn paint_lines(window: &mut Window, segments: &[LineSegment], style: LineStyle) 
     window.paint_path(build_line_path(segments, style.width), style.color);
 }
 
-pub(super) fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixels> {
+pub(super) fn build_line_path(segments: &[LineSegment], width: f32) -> Path {
     let radius = width.max(0.5) * 0.5;
-    let origin = segments
-        .first()
-        .map_or(point(Pixels::from(0.), Pixels::from(0.)), |segment| {
-            point(Pixels::from(segment.start.x), Pixels::from(segment.start.y))
-        });
-    let mut path = Path::new(origin);
-    path.vertices.reserve(segments.len().saturating_mul(9));
+    let mut path = gpui::PathBuilder::fill();
     let vertex = |p: ScreenPoint| point(Pixels::from(p.x), Pixels::from(p.y));
     let offset = |p: ScreenPoint, normal: ScreenPoint, side: f32| {
         ScreenPoint::new(p.x + normal.x * side, p.y + normal.y * side)
     };
-    let uv = (point(0., 1.), point(0., 1.), point(0., 1.));
     let mut previous: Option<(ScreenPoint, ScreenPoint)> = None;
     for segment in segments {
         let dx = segment.end.x - segment.start.x;
@@ -85,8 +78,11 @@ pub(super) fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixe
         let c = vertex(offset(segment.end, normal, 1.));
         let d = vertex(offset(segment.end, normal, -1.));
         // Independent quads retain every segment even at subpixel lengths and near-180-degree folds. Generic stroke tessellation may merge or fold these segments, opening cracks in dense oscillations.
-        path.push_triangle((a, b, c), uv);
-        path.push_triangle((b, d, c), uv);
+        path.move_to(a);
+        path.line_to(b);
+        path.line_to(d);
+        path.line_to(c);
+        path.close();
         if let Some((end, previous_normal)) = previous
             && end == segment.start
         {
@@ -94,19 +90,16 @@ pub(super) fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixe
             if turn != 0. {
                 let side = if turn > 0. { -1. } else { 1. };
                 // A bevel fills only the outside join wedge; it cannot extend a sharp data peak beyond half the configured stroke width.
-                path.push_triangle(
-                    (
-                        vertex(segment.start),
-                        vertex(offset(segment.start, previous_normal, side)),
-                        vertex(offset(segment.start, normal, side)),
-                    ),
-                    uv,
-                );
+                path.move_to(vertex(segment.start));
+                path.line_to(vertex(offset(segment.start, previous_normal, side)));
+                path.line_to(vertex(offset(segment.start, normal, side)));
+                path.close();
             }
         }
         previous = Some((segment.end, normal));
     }
-    path
+    path.build()
+        .unwrap_or_else(|_| gpui::PathBuilder::fill().build().expect("empty path"))
 }
 
 fn paint_points(window: &mut Window, points: &[ScreenPoint], style: MarkerStyle) {

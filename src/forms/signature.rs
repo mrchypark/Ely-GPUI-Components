@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Corners, DispatchPhase, Div, DragMoveEvent, ElementId, EmptyView, Entity,
-    EntityId, HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Path, PathBuilder, Pixels, Point, RenderOnce, Stateful, StatefulInteractiveElement, Styled,
-    TouchDragEvent, TouchPhase, Window, canvas, div, fill, point, prelude::*, size,
+    canvas, div, fill, point, prelude::*, size, App, Bounds, Corners, DispatchPhase, Div,
+    DragMoveEvent, ElementId, EmptyView, Entity, EntityId, HitboxBehavior, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Path, PathBuilder, Pixels, Point,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window,
 };
 
 use crate::{
@@ -55,11 +55,7 @@ fn local(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Point<Pixels> {
 }
 
 /// A line through `points`, bent through their midpoints so it reads smooth.
-pub(crate) fn ink(
-    points: &[Point<Pixels>],
-    origin: Point<Pixels>,
-    width: Pixels,
-) -> Option<Path<Pixels>> {
+pub(crate) fn ink(points: &[Point<Pixels>], origin: Point<Pixels>, width: Pixels) -> Option<Path> {
     let [first, .., last] = points else {
         return None;
     };
@@ -324,7 +320,7 @@ impl RenderOnce for SignaturePad {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Bounds, point, px, size};
+    use gpui::{point, px, size, Bounds};
 
     use super::{ink, local};
 
