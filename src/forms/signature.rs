@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, size, App, Bounds, Corners, DispatchPhase, Div,
-    DragMoveEvent, ElementId, EmptyView, Entity, EntityId, HitboxBehavior, Hsla,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Path, PathBuilder, Pixels, Point,
-    RenderOnce, Stateful, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window,
+    App, Bounds, Corners, DispatchPhase, Div, DragMoveEvent, ElementId, EmptyView, Entity,
+    EntityId, HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Path, PathBuilder, Pixels, Point, RenderOnce, Stateful, StatefulInteractiveElement, Styled,
+    TouchDragEvent, TouchPhase, Window, canvas, div, fill, point, prelude::*, size,
 };
 
 use crate::{
@@ -320,7 +320,7 @@ impl RenderOnce for SignaturePad {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, px, size, Bounds};
+    use gpui::{Bounds, point, px, size};
 
     use super::{ink, local};
 
