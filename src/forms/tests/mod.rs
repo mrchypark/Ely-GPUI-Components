@@ -6,6 +6,7 @@ mod hover_touch;
 mod number;
 mod other;
 mod popup;
+mod shown;
 mod stale;
 mod structure;
 mod tags;
