@@ -34,18 +34,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> TextInputConfiguration {
-        let configuration = self.input_configuration.clone();
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        let configuration = {
-            let mut configuration = configuration;
-            configuration.secure = self.secure;
-            configuration.read_only = self.read_only;
-            if self.read_only {
-                configuration.soft_keyboard = gpui::SoftKeyboardPolicy::Suppress;
-            }
-            configuration
-        };
-        configuration
+        self.input_configuration.clone()
     }
 
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {

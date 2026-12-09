@@ -7,9 +7,7 @@ use gpui::{
     UnderlineStyle, Window, WrappedLine, fill, point, relative, size,
 };
 #[cfg(target_os = "ios")]
-use gpui::{Hitbox, HitboxBehavior, TouchDragEvent};
-#[cfg(target_os = "ios")]
-use std::time::Duration;
+use gpui::{Hitbox, HitboxBehavior, TouchDragEvent, TouchPhase};
 
 use super::{Highlight, Layout, TextInput};
 use crate::{
@@ -388,10 +386,7 @@ impl Element for TextElement {
                             return;
                         }
                         let claimed = input.update(cx, |input, cx| {
-                            if input.disabled
-                                || !input.focus().is_focused(window)
-                                || event.held_for < Duration::from_millis(500)
-                            {
+                            if input.disabled || !input.focus().is_focused(window) {
                                 return false;
                             }
                             let start = input.offset_for_point(event.start_position);
