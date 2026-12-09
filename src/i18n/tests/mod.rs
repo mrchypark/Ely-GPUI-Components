@@ -122,6 +122,7 @@ fn locales_write_their_own_numbers_and_dates() {
                 "01/09/2026".into()
             ),
             ("ja-JP", "−1,234,567.89".into(), "2026/09/01".into()),
+            ("ko-KR", "−1,234,567.89".into(), "2026. 9. 1.".into()),
             ("zh-CN", "−1,234,567.89".into(), "2026/9/1".into()),
             ("he-IL", "\u{200e}−1,234,567.89".into(), "1.9.2026".into()),
         ]
