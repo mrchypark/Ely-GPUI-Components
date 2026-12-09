@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, DragMoveEvent, ElementId, EmptyView, EntityId, ImageAssetLoader, ImageSource,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderImage,
-    RenderOnce, Resource, StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::*,
-    transparent_black,
+    App, Bounds, DispatchPhase, DragMoveEvent, ElementId, EmptyView, EntityId, HitboxBehavior,
+    ImageAssetLoader, ImageSource, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Point, RenderImage, RenderOnce, Resource, StatefulInteractiveElement, Styled,
+    TouchDragEvent, TouchPhase, Window, canvas, div, img, prelude::*, transparent_black,
 };
 
 use super::turn::{Turn, Turned};
@@ -52,6 +52,7 @@ struct View {
     turns: u8,
     stage: Bounds<Pixels>,
     from: Point<Pixels>,
+    touch: Option<Point<Pixels>>,
     failed: bool,
 }
 
@@ -293,7 +294,8 @@ impl RenderOnce for ImageViewer {
         let overhangs =
             shown.is_some_and(|(size, _, _)| size.0 > stage.0 + 0.5 || size.1 > stage.1 + 0.5);
         let owner = view.entity_id();
-        let (measure, wheel, pressed, moved, keys) = (
+        let (measure, wheel, pressed, moved, keys, touch) = (
+            view.clone(),
             view.clone(),
             view.clone(),
             view.clone(),
@@ -336,6 +338,55 @@ impl RenderOnce for ImageViewer {
             .child(body)
             .when_some(pixels, |stage, pixels| {
                 stage
+                    .child(
+                        canvas(
+                            |bounds, window, _| {
+                                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                            },
+                            move |_, hitbox, window, _| {
+                                window.on_mouse_event(
+                                    move |event: &TouchDragEvent, phase, window, cx| {
+                                        if phase != DispatchPhase::Bubble {
+                                            return;
+                                        }
+                                        if event.phase == TouchPhase::Started {
+                                            if window.default_prevented()
+                                                || !hitbox
+                                                    .is_hovered_at(event.start_position, window)
+                                            {
+                                                return;
+                                            }
+                                            touch.update(cx, |view, _| {
+                                                view.touch = Some(event.start_position);
+                                                view.from = event.position;
+                                            });
+                                        } else if touch.read(cx).touch != Some(event.start_position)
+                                        {
+                                            return;
+                                        }
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        if event.phase == TouchPhase::Cancelled {
+                                            touch.update(cx, |view, _| view.touch = None);
+                                            return;
+                                        }
+                                        touch.update(cx, |view, cx| {
+                                            let by = event.position - view.from;
+                                            view.from = event.position;
+                                            view.pan((f32::from(by.x), f32::from(by.y)), pixels);
+                                            view.touch = (event.phase != TouchPhase::Ended)
+                                                .then_some(event.start_position);
+                                            cx.notify();
+                                        });
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .on_scroll(move |event, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
                         let zooming = event.modifiers.platform || event.modifiers.control;
@@ -425,34 +476,5 @@ impl RenderOnce for ImageViewer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{fit, held, zoom_about};
-
-    #[test]
-    fn a_big_picture_fits_by_its_tighter_side_and_a_small_one_keeps_its_size() {
-        assert_eq!(fit((800.0, 400.0), (400.0, 300.0)), 0.5);
-        assert_eq!(fit((300.0, 600.0), (400.0, 300.0)), 0.5);
-        assert_eq!(fit((100.0, 50.0), (400.0, 300.0)), 1.0);
-    }
-
-    #[test]
-    fn an_overhanging_picture_pans_to_its_edges_and_one_that_fits_stays_centered() {
-        assert_eq!(
-            held((500.0, 90.0), (800.0, 400.0), (400.0, 300.0)),
-            (200.0, 50.0)
-        );
-        assert_eq!(
-            held((-500.0, 90.0), (300.0, 200.0), (400.0, 300.0)),
-            (0.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn zooming_about_a_place_keeps_the_spot_under_it() {
-        let (offset, at) = ((10.0, -20.0), (100.0, 50.0));
-        let after = zoom_about(offset, at, 1.0, 2.0);
-        let spot =
-            |offset: (f32, f32), zoom: f32| ((at.0 - offset.0) / zoom, (at.1 - offset.1) / zoom);
-        assert_eq!(spot(offset, 1.0), spot(after, 2.0));
-    }
-}
+#[path = "viewer_tests.rs"]
+mod tests;

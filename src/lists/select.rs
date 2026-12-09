@@ -8,7 +8,7 @@ use gpui::{
 use web_time::Instant;
 
 use super::ListItem;
-use crate::{primitives::tab_stop, theme::ActiveTheme};
+use crate::{forms::A11yDisabled, primitives::tab_stop, theme::ActiveTheme};
 
 /// How a press or a key picks rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,7 @@ pub(crate) fn typed_to(
 }
 
 type OnSelect = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
+type OnChangeDetail = Rc<dyn Fn(Option<&SharedString>, &[SharedString], &mut Window, &mut App)>;
 type OnActivate = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type Picker = Rc<dyn Fn(usize, Pick, &mut Window, &mut App)>;
 
@@ -89,8 +90,11 @@ pub struct SelectableList {
     multiple: bool,
     label: Option<SharedString>,
     on_change: Option<OnSelect>,
+    on_change_detail: Option<OnChangeDetail>,
     on_activate: Option<OnActivate>,
     touch_activate: bool,
+    activate_on_click: bool,
+    disabled: bool,
 }
 
 impl SelectableList {
@@ -103,14 +107,23 @@ impl SelectableList {
             multiple: false,
             label: None,
             on_change: None,
+            on_change_detail: None,
             on_activate: None,
             touch_activate: false,
+            activate_on_click: false,
+            disabled: false,
         }
     }
 
     /// A row under `key`, which the selection names it by.
     pub fn row(mut self, key: impl Into<SharedString>, item: ListItem) -> Self {
         self.rows.push((key.into(), item));
+        self
+    }
+
+    /// Stops selection, activation, and list focus; trailing controls keep their own state.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -136,7 +149,13 @@ impl SelectableList {
         self
     }
 
-    /// Enter, a double press, or an enabled touch-mode press on a row.
+    /// Activate on every enabled pointer press in every input mode.
+    pub fn activate_on_click(mut self) -> Self {
+        self.activate_on_click = true;
+        self
+    }
+
+    /// Enter, a double press, or a configured pointer press on a row.
     pub fn on_activate(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -153,6 +172,15 @@ impl SelectableList {
         self.on_change = Some(Rc::new(handler));
         self
     }
+
+    /// Gets the key that caused the change, if one row caused it, and the selected keys in row order.
+    pub fn on_change_detail(
+        mut self,
+        handler: impl Fn(Option<&SharedString>, &[SharedString], &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_change_detail = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl Styled for SelectableList {
@@ -164,10 +192,17 @@ impl Styled for SelectableList {
 impl RenderOnce for SelectableList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.rows.len();
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let disabled = self.disabled;
+        let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
+        if disabled && focus.is_focused(window) {
+            window.blur(cx);
+        }
         let focused = focus.is_focused(window);
         let cursor =
             window.use_keyed_state((self.id.clone(), "cursor"), cx, |_, _| Cursor::default());
+        if disabled && cursor.read(cx).armed {
+            cursor.update(cx, |cursor, _| cursor.armed = false);
+        }
         let keys: Rc<[SharedString]> = self.rows.iter().map(|(key, _)| key.clone()).collect();
         if cursor.read(cx).seen.as_ref() != Some(&self.selected) {
             cursor.update(cx, |cursor, _| {
@@ -202,24 +237,26 @@ impl RenderOnce for SelectableList {
         let off: Rc<[bool]> = self
             .rows
             .iter()
-            .map(|(_, item)| item.is_disabled())
+            .map(|(_, item)| disabled || item.is_disabled())
             .collect();
         let barred: Vec<SharedString> = self
             .rows
             .iter()
-            .filter(|(_, item)| item.is_disabled())
+            .filter(|(_, item)| disabled || item.is_disabled())
             .map(|(key, _)| key.clone())
             .collect();
         let selected = self.selected;
         let multiple = self.multiple;
-        let touch_activate = self.touch_activate && cx.theme().touch_mode;
+        let activate_on_click =
+            self.activate_on_click || (self.touch_activate && cx.theme().touch_mode);
         let pick: Picker = {
-            let (id, keys, selected, cursor, on_change) = (
+            let (id, keys, selected, cursor, on_change, on_change_detail) = (
                 self.id.clone(),
                 keys.clone(),
                 selected.clone(),
                 cursor.clone(),
                 self.on_change,
+                self.on_change_detail,
             );
             Rc::new(move |ix, pick, window, cx| {
                 let pick = match (multiple, pick) {
@@ -249,6 +286,9 @@ impl RenderOnce for SelectableList {
                 if let Some(on_change) = &on_change {
                     on_change(&next, window, cx);
                 }
+                if let Some(on_change_detail) = &on_change_detail {
+                    on_change_detail((pick != Pick::All).then(|| &keys[ix]), &next, window, cx);
+                }
             })
         };
         let activate: OnActivate = {
@@ -266,7 +306,9 @@ impl RenderOnce for SelectableList {
             .enumerate()
             .map(|(ix, (key, item))| {
                 let (pick, focus, activate) = (pick.clone(), focus.clone(), activate.clone());
-                item.selected(selected.contains(&key))
+                let row_disabled = disabled || item.is_disabled();
+                item.disabled(row_disabled)
+                    .selected(selected.contains(&key))
                     .place(ix + 1, count)
                     .current(focused && ix == at)
                     .on_click(move |event, window, cx| {
@@ -278,7 +320,7 @@ impl RenderOnce for SelectableList {
                         };
                         window.focus(&focus, cx);
                         pick(ix, how, window, cx);
-                        if !event.is_keyboard() && (touch_activate || event.click_count() == 2) {
+                        if !event.is_keyboard() && (activate_on_click || event.click_count() == 2) {
                             activate(&key, window, cx);
                         }
                     })
@@ -286,18 +328,30 @@ impl RenderOnce for SelectableList {
             .collect();
         let (lifted, released, barred_rows, keyed) =
             (cursor.clone(), activate.clone(), off.clone(), keys.clone());
-        self.base
+        let list = self
+            .base
             .id(self.id)
             .role(Role::List)
             .when_some(self.label, |list, label| list.aria_label(label))
-            .track_focus(&focus)
+            .when(!disabled, |list| list.track_focus(&focus))
             .track_scroll(&scroll)
             .overflow_y_scroll()
+            .map(crate::layout::on_axis)
+            .on_scroll({
+                let scroll = scroll.clone();
+                move |event, window, cx| {
+                    if event.delta.pixel_delta(window.line_height()).y != gpui::Pixels::ZERO
+                        && scroll.max_offset().y > gpui::Pixels::ZERO
+                    {
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .flex()
             .flex_col()
             .gap_0p5()
             .on_key_up(move |event, window, cx| {
-                if event.keystroke.key != "enter" || count == 0 {
+                if disabled || event.keystroke.key != "enter" || count == 0 {
                     return;
                 }
                 let (armed, at) = lifted.update(cx, |cursor, _| {
@@ -313,7 +367,7 @@ impl RenderOnce for SelectableList {
                 released(&keyed[at], window, cx);
             })
             .on_key_down(move |event, window, cx| {
-                if count == 0 {
+                if disabled || count == 0 {
                     return;
                 }
                 let held = &event.keystroke.modifiers;
@@ -364,7 +418,12 @@ impl RenderOnce for SelectableList {
                     pick(to, how, window, cx);
                 }
             })
-            .children(rows)
+            .children(rows);
+        if disabled {
+            A11yDisabled::new(list).into_any_element()
+        } else {
+            list.into_any_element()
+        }
     }
 }
 
@@ -386,65 +445,8 @@ pub(crate) fn row_action(button: impl IntoElement) -> gpui::Div {
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::SharedString;
+mod interaction_detail_tests;
 
-    use super::{Pick, picked, typed_to};
-
-    fn keys(list: &[&'static str]) -> Vec<SharedString> {
-        list.iter().map(|key| SharedString::from(*key)).collect()
-    }
-
-    #[test]
-    fn picks_one_toggle_a_range_or_all_in_row_order() {
-        let rows = keys(&["a", "b", "c", "d"]);
-        assert_eq!(picked(&rows, &keys(&["a"]), 0, 2, Pick::One), keys(&["c"]));
-        assert_eq!(
-            picked(&rows, &keys(&["c", "a"]), 0, 1, Pick::Toggle),
-            keys(&["a", "b", "c"])
-        );
-        assert_eq!(
-            picked(&rows, &keys(&["a", "c"]), 0, 0, Pick::Toggle),
-            keys(&["c"])
-        );
-        assert_eq!(
-            picked(&rows, &keys(&["a"]), 1, 3, Pick::Range),
-            keys(&["b", "c", "d"])
-        );
-        assert_eq!(
-            picked(&rows, &keys(&[]), 3, 1, Pick::Range),
-            keys(&["b", "c", "d"])
-        );
-        assert_eq!(picked(&rows, &keys(&["b"]), 0, 0, Pick::All), rows);
-    }
-
-    #[test]
-    fn typed_letters_go_to_the_next_row_that_starts_with_them() {
-        let titles = keys(&["Apple", "Banana", "Blueberry", "Cherry"]);
-        let open = [false; 4];
-        assert_eq!(typed_to(&titles, &open, 0, "b"), Some(1));
-        assert_eq!(
-            typed_to(&titles, &open, 1, "b"),
-            Some(2),
-            "one letter moves on"
-        );
-        assert_eq!(
-            typed_to(&titles, &open, 2, "b"),
-            Some(1),
-            "round to the top"
-        );
-        assert_eq!(
-            typed_to(&titles, &open, 1, "ba"),
-            Some(1),
-            "a prefix stays while it fits"
-        );
-        assert_eq!(typed_to(&titles, &open, 1, "bl"), Some(2));
-        assert_eq!(typed_to(&titles, &open, 0, "z"), None);
-        let off = [false, true, false, false];
-        assert_eq!(
-            typed_to(&titles, &off, 0, "b"),
-            Some(2),
-            "a disabled row is passed over"
-        );
-    }
-}
+#[cfg(test)]
+#[path = "select_tests.rs"]
+mod tests;

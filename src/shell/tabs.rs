@@ -52,6 +52,7 @@ pub struct TabBar {
     id: ElementId,
     tabs: Vec<WindowTab>,
     selected: Option<SharedString>,
+    disabled: bool,
     on_select: Option<OnTab>,
     on_close: Option<OnTab>,
     on_add: Option<OnAdd>,
@@ -64,6 +65,7 @@ impl TabBar {
             id: id.into(),
             tabs: Vec::new(),
             selected: None,
+            disabled: false,
             on_select: None,
             on_close: None,
             on_add: None,
@@ -78,6 +80,11 @@ impl TabBar {
 
     pub fn selected(mut self, id: impl Into<SharedString>) -> Self {
         self.selected = Some(id.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -123,6 +130,7 @@ impl RenderOnce for TabBar {
         let (narrow, wide) = theme.tab_width();
         let enter = motion::duration(motion::BASE, cx);
         let nudge = motion::NUDGE;
+        let disabled = self.disabled;
         let tabs = self.tabs.into_iter().enumerate().map(|(ix, tab)| {
             let theme = cx.theme();
             let colors = &theme.colors;
@@ -165,15 +173,17 @@ impl RenderOnce for TabBar {
                             .hover(|style| style.bg(lit))
                     }
                 })
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, window, cx| {
-                    log::info!("tab bar: select {id}");
-                    if let Some(select) = &select {
-                        select(&id, window, cx);
-                    }
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, window, cx| {
+                            log::info!("tab bar: select {id}");
+                            if let Some(select) = &select {
+                                select(&id, window, cx);
+                            }
+                        })
                 })
-                .when_some(reorder, |el, reorder| {
+                .when_some((!disabled).then_some(reorder).flatten(), |el, reorder| {
                     el.on_drag(TabDrag { owner, from: ix }, move |_, _, _, cx| {
                         DragGhost::new(title.clone(), icon, cx)
                     })
@@ -219,6 +229,7 @@ impl RenderOnce for TabBar {
                             .child(
                                 IconButton::new(("close", ix), IconName::X)
                                     .size(ControlSize::Sm)
+                                    .disabled(disabled)
                                     .on_click(move |_, window, cx| {
                                         cx.stop_propagation();
                                         log::info!("tab bar: close {close_id}");
@@ -244,6 +255,7 @@ impl RenderOnce for TabBar {
                 bar.child(
                     IconButton::new("new-tab", IconName::Plus)
                         .size(ControlSize::Sm)
+                        .disabled(self.disabled)
                         .on_click(move |_, window, cx| {
                             log::info!("tab bar: new tab");
                             add(window, cx)

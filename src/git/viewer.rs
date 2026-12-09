@@ -51,6 +51,7 @@ pub struct DiffViewer {
     selected: Rc<Vec<Place>>,
     on_line: Option<OnLine>,
     hunk_action: Option<(SharedString, OnIndex)>,
+    disabled: bool,
 }
 
 impl DiffViewer {
@@ -75,7 +76,13 @@ impl DiffViewer {
             selected: Rc::default(),
             on_line: None,
             hunk_action: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Stretches made elsewhere, such as from Git's own diff.
@@ -172,9 +179,10 @@ impl RenderOnce for DiffViewer {
             },
         )
         .size(ControlSize::Sm)
+        .disabled(self.disabled)
         .segment("unified", i18n::text(cx, "git.diff.unified", &[]), None)
         .segment("split", i18n::text(cx, "git.diff.split", &[]), None);
-        let layout = match self.on_layout {
+        let layout = match self.on_layout.filter(|_| !self.disabled) {
             Some(on_layout) => layout.on_change(move |key, window, cx| {
                 let next = if key.as_ref() == "split" {
                     DiffLayout::Split
@@ -198,7 +206,10 @@ impl RenderOnce for DiffViewer {
             .to_string()
             .len()
             .max(2);
-        let (id, on_open) = (self.id.clone(), self.on_open.clone());
+        let (id, on_open) = (
+            self.id.clone(),
+            self.on_open.clone().filter(|_| !self.disabled),
+        );
         let syntax = self.syntax;
         let (button, button_height) = (
             self.hunk_action.is_some(),
@@ -206,8 +217,8 @@ impl RenderOnce for DiffViewer {
         );
         let (selected, on_line, hunk_action) = (
             self.selected.clone(),
-            self.on_line.clone(),
-            self.hunk_action.clone(),
+            self.on_line.clone().filter(|_| !self.disabled),
+            self.hunk_action.clone().filter(|_| !self.disabled),
         );
         let list = uniform_list(
             (self.id.clone(), "rows"),

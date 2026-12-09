@@ -45,11 +45,16 @@ impl RenderOnce for Table {
         let last = self.rows.len().saturating_sub(1);
         let cell = || div().flex_1().min_w_0().px_3().py_2();
         div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .text_size(theme.text_size(TextSize::Sm))
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .border_b_1()
                     .border_color(colors.border)
@@ -60,6 +65,8 @@ impl RenderOnce for Table {
             )
             .children(self.rows.into_iter().enumerate().map(|(ix, row)| {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .text_color(colors.fg)
                     .when(ix < last, |row| {

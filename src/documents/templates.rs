@@ -57,6 +57,7 @@ pub struct TemplatePicker {
     id: ElementId,
     templates: Rc<Vec<Template>>,
     on_use: Option<Pick>,
+    disabled: bool,
 }
 
 impl TemplatePicker {
@@ -67,6 +68,7 @@ impl TemplatePicker {
             id: id.into(),
             templates,
             on_use: None,
+            disabled: false,
         }
     }
 
@@ -75,10 +77,17 @@ impl TemplatePicker {
         self.on_use = Some(Rc::new(handler));
         self
     }
+
+    /// Shows templates without allowing search, category, selection, or use changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for TemplatePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let picking = window.use_keyed_state(
             (self.id.clone(), "picking"),
             cx,
@@ -98,6 +107,9 @@ impl RenderOnce for TemplatePicker {
                 picking.highlighted,
             )
         };
+        if search.read(cx).is_disabled() != disabled {
+            search.update(cx, |search, cx| search.set_disabled(disabled, cx));
+        }
         let query = search.read(cx).text().to_string();
         let shown = kept(&self.templates, &query, &category);
         let current = shown
@@ -106,7 +118,12 @@ impl RenderOnce for TemplatePicker {
             .find(|ix| *ix == highlighted)
             .or(shown.first().copied());
         // One stop for the list; arrows move, Enter uses.
-        let focus = tab_stop((self.id.clone(), "list-focus").into(), true, window, cx);
+        let focus = tab_stop(
+            (self.id.clone(), "list-focus").into(),
+            !disabled,
+            window,
+            cx,
+        );
         let mut categories: Vec<SharedString> = vec![ALL.into()];
         for template in self.templates.iter() {
             if !categories.contains(&template.category) {
@@ -128,13 +145,15 @@ impl RenderOnce for TemplatePicker {
                 }),
             )
             .selected([category.clone()])
-            .on_change(move |values, _, cx| {
-                let chosen = values.first().cloned().unwrap_or_else(|| ALL.into());
-                log::info!("template picker: {chosen}");
-                picking.update(cx, |picking, cx| {
-                    picking.category = chosen;
-                    cx.notify();
-                });
+            .when(!disabled, |chips| {
+                chips.on_change(move |values, _, cx| {
+                    let chosen = values.first().cloned().unwrap_or_else(|| ALL.into());
+                    log::info!("template picker: {chosen}");
+                    picking.update(cx, |picking, cx| {
+                        picking.category = chosen;
+                        cx.notify();
+                    });
+                })
             })
         };
         let count = shown.len();
@@ -153,14 +172,18 @@ impl RenderOnce for TemplatePicker {
                 .gap_2()
                 .p_2()
                 .rounded(theme.radius(Radius::Md))
-                .cursor_pointer()
+                .when(!disabled, |row| row.cursor_pointer())
                 .when(lit, |row| row.bg(colors.active))
                 .when(!lit, |row| row.hover(|row| row.bg(colors.hover)))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, _, cx| {
-                    pick.update(cx, |picking, cx| {
-                        picking.highlighted = ix;
-                        cx.notify();
+                .when(!disabled, |row| {
+                    row.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                })
+                .when(!disabled, move |row| {
+                    row.on_click(move |_, _, cx| {
+                        pick.update(cx, |picking, cx| {
+                            picking.highlighted = ix;
+                            cx.notify();
+                        })
                     })
                 })
                 .child(template.icon.clone())
@@ -187,6 +210,9 @@ impl RenderOnce for TemplatePicker {
         let keys = {
             let (picking, take, shown) = (picking.clone(), self.on_use.clone(), shown.clone());
             move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 let at = current.and_then(|ix| shown.iter().position(|each| *each == ix));
                 let to = match (event.keystroke.key.as_str(), at) {
                     ("down", Some(at)) => shown.get(at + 1).copied(),
@@ -239,7 +265,7 @@ impl RenderOnce for TemplatePicker {
                                 )
                                 .variant(ButtonVariant::Primary)
                                 .size(ControlSize::Sm)
-                                .disabled(take.is_none())
+                                .disabled(disabled || take.is_none())
                                 .when_some(take, |button, take| {
                                     button.on_click(move |_, window, cx| {
                                         log::info!("template picker: use {ix}");

@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use gpui::SharedString;
 
 use super::{Cell, Column, Row};
+use crate::lists::natural_name;
 
 /// How a filter rule compares a cell with its value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,17 +113,30 @@ pub(crate) fn kept(
         .collect()
 }
 
-/// `order` sorted by each key in turn, the first deciding most; numbers by value and before the rest, the rest by their words.
-pub(crate) fn sorted_by(rows: &[Row], mut order: Vec<usize>, keys: &[(usize, bool)]) -> Vec<usize> {
+/// `order` sorted by each key in turn, the first deciding most; optional natural sorting compares nonnumeric cells' digit runs.
+pub(crate) fn sorted_by(
+    rows: &[Row],
+    mut order: Vec<usize>,
+    keys: &[(usize, bool)],
+    natural_text_sort: bool,
+) -> Vec<usize> {
     order.sort_by(|a, b| {
         keys.iter().fold(Ordering::Equal, |so_far, (col, rising)| {
             so_far.then_with(|| {
                 let (a, b) = (&rows[*a].cells[*col], &rows[*b].cells[*col]);
-                let by = match (a.number(), b.number()) {
-                    (Some(a), Some(b)) => a.total_cmp(&b),
-                    (Some(_), None) => Ordering::Less,
-                    (None, Some(_)) => Ordering::Greater,
-                    (None, None) => a.words().to_lowercase().cmp(&b.words().to_lowercase()),
+                let by = match (a, b) {
+                    (Cell::IntegerText { value: a, .. }, Cell::IntegerText { value: b, .. }) => {
+                        a.cmp(b)
+                    }
+                    _ => match (a.number(), b.number()) {
+                        (Some(a), Some(b)) => a.total_cmp(&b),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) if natural_text_sort => {
+                            natural_name(a.words().as_ref(), b.words().as_ref())
+                        }
+                        (None, None) => a.words().to_lowercase().cmp(&b.words().to_lowercase()),
+                    },
                 };
                 if *rising { by } else { by.reverse() }
             })
@@ -181,7 +195,10 @@ mod tests {
             .into_iter()
             .map(|(key, seconds)| Row::new(key, [Cell::Duration(seconds)]))
             .collect();
-        assert_eq!(sorted_by(&rows, vec![0, 1, 2], &[(0, true)]), [0, 1, 2]);
+        assert_eq!(
+            sorted_by(&rows, vec![0, 1, 2], &[(0, true)], false),
+            [0, 1, 2]
+        );
         assert_eq!(rows[1].cells[0].words(), "1h 25m");
     }
 
@@ -268,7 +285,7 @@ mod tests {
     fn keys_sort_in_turn_and_groups_keep_first_seen_order() {
         let (_, rows) = table();
         assert_eq!(
-            sorted_by(&rows, vec![0, 1, 2, 3], &[(2, false), (0, false)]),
+            sorted_by(&rows, vec![0, 1, 2, 3], &[(2, false), (0, false)], false),
             [2, 0, 1, 3]
         );
         let named: Vec<(String, Vec<usize>)> = groups(&rows, &[0, 1, 2, 3], 1)
@@ -282,6 +299,30 @@ mod tests {
                 ("Americas".into(), vec![2]),
                 ("".into(), vec![3])
             ]
+        );
+    }
+
+    #[test]
+    fn natural_text_sort_compares_displayed_digit_runs_without_parsing_them() {
+        let long = "Owner999999999999999999999999999999999999999999";
+        let rows = [
+            Cell::from("Owner10"),
+            Cell::from("Owner2"),
+            Cell::from("Owner02"),
+            Cell::from(long),
+            Cell::from(3.0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(ix, cell)| Row::new(ix.to_string(), [cell]))
+        .collect::<Vec<_>>();
+        let order = |rising| sorted_by(&rows, (0..rows.len()).collect(), &[(0, rising)], true);
+        assert_eq!(order(true), [4, 1, 2, 0, 3]);
+        assert_eq!(order(false), [3, 0, 1, 2, 4]);
+        assert_eq!(
+            sorted_by(&rows, vec![3, 1, 2, 4, 0], &[], true),
+            [3, 1, 2, 4, 0],
+            "no third sort leaves stable row order"
         );
     }
 
@@ -300,7 +341,7 @@ mod tests {
             .enumerate()
             .map(|(ix, cell)| Row::new(ix.to_string(), [cell]))
             .collect();
-        let rising = sorted_by(&rows, (0..rows.len()).collect(), &[(0, true)]);
+        let rising = sorted_by(&rows, (0..rows.len()).collect(), &[(0, true)], false);
         assert_eq!(
             rising,
             [3, 1, 4, 0, 2, 5],
@@ -318,9 +359,71 @@ mod tests {
                 )
             })
             .collect();
-        let order = sorted_by(&many, (0..64).rev().collect(), &[(0, true)]);
+        let order = sorted_by(&many, (0..64).rev().collect(), &[(0, true)], false);
         let numbers = order.iter().take_while(|ix| *ix % 3 != 0).count();
         assert_eq!(numbers, 42, "every number comes before every word");
+    }
+
+    #[test]
+    fn integer_text_sorts_i64_extrema_without_f64_precision_loss() {
+        let rows = [
+            (i64::MAX - 1, "MAX - 1"),
+            (i64::MAX, "MAX"),
+            (i64::MIN, "MIN"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (value, text))| {
+            Row::new(
+                ix.to_string(),
+                [Cell::IntegerText {
+                    value,
+                    text: text.into(),
+                }],
+            )
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(rows[0].cells[0].words(), "MAX - 1");
+        assert_eq!(rows[1].cells[0].words(), "MAX");
+        assert_eq!(rows[2].cells[0].words(), "MIN");
+        assert_eq!(
+            sorted_by(&rows, vec![0, 1, 2], &[(0, true)], false),
+            [2, 0, 1]
+        );
+        assert_eq!(
+            sorted_by(&rows, vec![0, 1, 2], &[(0, false)], false),
+            [1, 0, 2]
+        );
+        assert_eq!(
+            sorted_by(&rows, vec![0, 1, 2], &[(0, true)], true),
+            [2, 0, 1],
+            "natural sorting must not bypass exact integer order"
+        );
+    }
+
+    #[test]
+    fn natural_sort_keeps_numeric_text_values_numeric() {
+        let rows = [
+            (48.0 * 1024.0 * 1024.0, "48 MB"),
+            (1024.0 * 1024.0, "1024 KB"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (value, text))| {
+            Row::new(
+                ix.to_string(),
+                [Cell::NumericText {
+                    value,
+                    text: text.into(),
+                }],
+            )
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(
+            sorted_by(&rows, vec![0, 1], &[(0, true)], true),
+            [1, 0],
+            "1 MB must sort before 48 MB regardless of their labels"
+        );
     }
 
     #[test]

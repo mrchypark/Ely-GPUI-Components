@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window, div,
 };
 
 use super::login::Run;
@@ -24,6 +25,7 @@ pub struct TwoFactorInput {
     id: ElementId,
     failed: usize,
     busy: bool,
+    disabled: bool,
     on_code: OnText,
     on_recovery: Option<Run>,
 }
@@ -37,6 +39,7 @@ impl TwoFactorInput {
             id: id.into(),
             failed: 0,
             busy: false,
+            disabled: false,
             on_code: Rc::new(on_code),
             on_recovery: None,
         }
@@ -54,6 +57,12 @@ impl TwoFactorInput {
         self
     }
 
+    /// Shows the code entry and recovery path without allowing input or recovery.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Shows "Use a recovery code".
     pub fn on_recovery(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_recovery = Some(Rc::new(handler));
@@ -64,6 +73,7 @@ impl TwoFactorInput {
 impl RenderOnce for TwoFactorInput {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let on_code = self.on_code;
         let theme = cx.theme();
         let note = match (self.busy, self.failed) {
@@ -82,6 +92,19 @@ impl RenderOnce for TwoFactorInput {
                 .into_any_element(),
             ),
         };
+        let code = div()
+            .debug_selector(|| "two-factor-code".into())
+            .child(
+                PinInput::new((id.clone(), "code"), DIGITS)
+                    .label("Authentication code")
+                    .disabled(disabled)
+                    .attempt(self.failed)
+                    .on_complete(move |code, window, cx| {
+                        log::info!("two-factor input: code entered");
+                        on_code(&SharedString::from(code.to_string()), window, cx);
+                    }),
+            )
+            .into_any_element();
         div()
             .flex()
             .flex_col()
@@ -96,21 +119,18 @@ impl RenderOnce for TwoFactorInput {
                         .child("Enter the six-digit code from your authenticator app."),
                 ),
             )
-            .child(
-                PinInput::new((id.clone(), "code"), DIGITS)
-                    .attempt(self.failed)
-                    .on_complete(move |code, window, cx| {
-                        log::info!("two-factor input: code entered");
-                        on_code(&SharedString::from(code.to_string()), window, cx);
-                    }),
-            )
+            .child(code)
             .children(note)
             .children(self.on_recovery.map(|run| {
-                div().child(Link::new(
-                    (id.clone(), "recovery"),
-                    "Use a recovery code",
-                    move |_, window, cx| run(window, cx),
-                ))
+                div().child(
+                    Link::new(
+                        (id.clone(), "recovery"),
+                        "Use a recovery code",
+                        move |_, window, cx| run(window, cx),
+                    )
+                    .debug_selector(|| "two-factor-recovery".into())
+                    .disabled(disabled),
+                )
             }))
     }
 }

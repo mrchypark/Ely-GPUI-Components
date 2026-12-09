@@ -94,6 +94,8 @@ pub struct Shape {
     pub hue: usize,
     pub hidden: bool,
     pub locked: bool,
+    /// Optional caller-supplied line or arrow points, relative to `frame`.
+    pub points: Option<Vec<(f32, f32)>>,
     /// Words shown in its middle.
     pub label: Option<SharedString>,
 }
@@ -116,6 +118,7 @@ impl Shape {
             hue: 0,
             hidden: false,
             locked: false,
+            points: None,
             label: None,
         }
     }
@@ -132,6 +135,12 @@ impl Shape {
 
     pub fn locked(mut self, locked: bool) -> Self {
         self.locked = locked;
+        self
+    }
+
+    /// Uses the caller's relative polyline geometry for a line or arrow.
+    pub fn points(mut self, points: Vec<(f32, f32)>) -> Self {
+        self.points = Some(points);
         self
     }
 

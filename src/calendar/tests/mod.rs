@@ -191,6 +191,31 @@ fn a_chip_names_its_event_and_leaves_the_day(cx: &mut TestAppContext) {
     );
 }
 
+fn disabled_month(_: &Planning, owner: Entity<Planning>) -> gpui::AnyElement {
+    let (days, keys, months) = (owner.clone(), owner.clone(), owner);
+    CalendarMonthView::new("month", date(2026, 9, 1), events())
+        .zone(TimeZone::UTC)
+        .today(date(2026, 9, 16))
+        .disabled(true)
+        .on_day(move |day, _, cx| note(&days, format!("open {day}"), cx))
+        .on_event(move |key, _, cx| note(&keys, format!("event {key}"), cx))
+        .on_month(move |first, _, cx| note(&months, format!("month {first}"), cx))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_disabled_month_keeps_days_more_and_events_inert(cx: &mut TestAppContext) {
+    let (host, cx) = planning(disabled_month, cx);
+    for selector in ["day 2026-09-16", "more 2026-09-16", "event-chip m0"] {
+        let bounds = cx
+            .debug_bounds(selector)
+            .expect("the disabled control draws");
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        settle(cx);
+    }
+    assert!(heard(&host, cx).is_empty());
+}
+
 #[test]
 #[should_panic(expected = "event m0 twice")]
 fn an_event_is_listed_once() {
@@ -218,6 +243,28 @@ fn a_year_walks_by_day_and_month_into_the_next(cx: &mut TestAppContext) {
         press(key, cx);
     }
     assert_eq!(heard(&host, cx), ["year 2027", "open 2027-01-17"]);
+}
+
+fn disabled_year(_: &Planning, owner: Entity<Planning>) -> gpui::AnyElement {
+    let (days, years) = (owner.clone(), owner);
+    YearView::new("year", 2026, events())
+        .zone(TimeZone::UTC)
+        .today(date(2026, 9, 16))
+        .disabled(true)
+        .on_day(move |day, _, cx| note(&days, format!("open {day}"), cx))
+        .on_year(move |year, _, cx| note(&years, format!("year {year}"), cx))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_disabled_year_keeps_its_mini_days_inert(cx: &mut TestAppContext) {
+    let (host, cx) = planning(disabled_year, cx);
+    let day = cx
+        .debug_bounds("year-day 2026-09-16")
+        .expect("the disabled mini day draws");
+    cx.simulate_click(day.center(), Modifiers::none());
+    settle(cx);
+    assert!(heard(&host, cx).is_empty());
 }
 
 /// A month view whose owner keeps the month and hands each turn back.

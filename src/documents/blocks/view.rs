@@ -59,6 +59,9 @@ impl BlockEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -66,10 +69,7 @@ impl BlockEditor {
             .fields
             .first()
             .is_some_and(|field| field.read(cx).is_empty());
-        let data = BlockData {
-            texts: vec![String::new(); kind.fields()],
-            kind: kind.clone(),
-        };
+        let data = BlockData::new(kind.clone(), vec![String::new(); kind.fields()]);
         let placed = if empty {
             self.turn_into(key, kind.clone(), window, cx);
             key
@@ -95,45 +95,54 @@ impl BlockEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (key, field) = (block.key, block.fields[ix].clone());
+        let disabled = self.disabled;
+        let field_debug = block
+            .id
+            .as_ref()
+            .map(|id| format!("block-field-{id}-{ix}"))
+            .unwrap_or_else(|| format!("block-field-anonymous-{key}-{ix}"));
         let entity = cx.entity();
         let keys = div()
+            .debug_selector(move || field_debug)
             .w_full()
-            .capture_action(cx.listener(move |editor, _: &Enter, window, cx| {
-                if editor.collapse_span(Put::Break, window, cx).is_some() {
-                    return cx.stop_propagation();
-                }
-                if editor.on_enter(key, ix, window, cx) {
+            .when(!disabled, |keys| {
+                keys.capture_action(cx.listener(move |editor, _: &Enter, window, cx| {
+                    if editor.collapse_span(Put::Break, window, cx).is_some() {
+                        return cx.stop_propagation();
+                    }
+                    if editor.on_enter(key, ix, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(move |editor, _: &Backspace, window, cx| {
+                    if editor.collapse_span(Put::Nothing, window, cx).is_some()
+                        || editor.on_backspace(key, ix, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(move |editor, _: &Up, window, cx| {
+                    if editor.on_vertical(key, ix, false, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(move |editor, _: &Down, window, cx| {
+                    if editor.on_vertical(key, ix, true, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(move |editor, _: &Submit, window, cx| {
                     cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(move |editor, _: &Backspace, window, cx| {
-                if editor.collapse_span(Put::Nothing, window, cx).is_some()
-                    || editor.on_backspace(key, ix, window, cx)
-                {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(move |editor, _: &Up, window, cx| {
-                if editor.on_vertical(key, ix, false, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(move |editor, _: &Down, window, cx| {
-                if editor.on_vertical(key, ix, true, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(move |editor, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                editor.on_submit(key, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |editor, event: &MouseDownEvent, window, cx| {
-                    editor.pressed(key, ix, event, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
+                    editor.on_submit(key, window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |editor, event: &MouseDownEvent, window, cx| {
+                        editor.pressed(key, ix, event, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .child(field.clone());
         let slash = move |query: &str, at: usize, caret: usize| -> (Vec<Choice>, Pick) {
             let kinds = matching(query);
@@ -248,6 +257,7 @@ impl Render for BlockEditor {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip("Add a block below")
+                .disabled(self.disabled)
                 .on_click(move |_, window, cx| {
                     entity.update(cx, |editor, cx| {
                         editor.insert(
@@ -258,52 +268,71 @@ impl Render for BlockEditor {
                         );
                     })
                 });
-            let handle =
+            let handle = if self.disabled {
+                IconButton::new(
+                    (id.clone(), format!("handle-{key}")),
+                    IconName::GripVertical,
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .tooltip("Drag to move, press for more")
+                .disabled(true)
+                .into_any_element()
+            } else {
                 OverflowMenu::new((id.clone(), format!("handle-{key}")), self.menu(key, cx))
                     .icon(IconName::GripVertical)
-                    .tooltip("Drag to move, press for more");
+                    .tooltip("Drag to move, press for more")
+                    .into_any_element()
+            };
             let content = self.content(&self.blocks[ix], number, &look, window, cx);
+            let content_debug = self.blocks[ix]
+                .id
+                .as_ref()
+                .map(|id| format!("block-content-{id}"))
+                .unwrap_or_else(|| "block-content-anonymous".into());
             let press = revealed.clone();
             let open = touch || focused == Some(key) || shown.contains(&key);
             let row = div()
                 .id((id.clone(), format!("row-{key}")))
                 .debug_selector(|| "block-row".to_string())
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    press.update(cx, |revealed, cx| {
-                        revealed.insert(key);
-                        cx.notify();
-                    });
+                .when(!self.disabled, |row| {
+                    row.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        press.update(cx, |revealed, cx| {
+                            revealed.insert(key);
+                            cx.notify();
+                        });
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |editor, _, window, cx| {
+                            let Some(ix) = editor.index(key) else {
+                                return;
+                            };
+                            let end = editor.blocks[ix]
+                                .fields
+                                .first()
+                                .map(|field| field.read(cx).text().len());
+                            if end.is_some() {
+                                editor.focus_field(key, 0, end, window, cx);
+                            }
+                        }),
+                    )
                 })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |editor, _, window, cx| {
-                        let Some(ix) = editor.index(key) else {
-                            return;
-                        };
-                        let end = editor.blocks[ix]
-                            .fields
-                            .first()
-                            .map(|field| field.read(cx).text().len());
-                        if end.is_some() {
-                            editor.focus_field(key, 0, end, window, cx);
-                        }
-                    }),
-                )
                 .group(group.clone())
                 .relative()
-                .pl_16()
+                .flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
                 .when(washed.contains(&ix), |row| {
                     row.bg(colors.selection).rounded(look.radius)
                 })
                 .py_0p5()
-                .child(content)
                 .child(
                     div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
                         .flex()
-                        .when(touch, |gutter| cx.theme().touch_target(gutter))
+                        .flex_none()
+                        .when(touch, |gutter| gutter.flex_col())
                         .opacity(if open { 1.0 } else { 0.0 })
                         .group_hover(group, |gutter| gutter.opacity(1.0))
                         .debug_selector(move || {
@@ -317,16 +346,53 @@ impl Render for BlockEditor {
                         })
                         .child(plus)
                         .child(handle),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "block-content".into())
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .when_some(block.label.clone(), |content, label| {
+                            content.child(
+                                div()
+                                    .id((id.clone(), format!("label-{key}")))
+                                    .debug_selector(|| "block-label".into())
+                                    .role(gpui::Role::Label)
+                                    .aria_label(label.clone())
+                                    .text_size(look.tiny)
+                                    .text_color(colors.fg_subtle)
+                                    .child(label),
+                            )
+                        })
+                        .child(
+                            div()
+                                .debug_selector(move || content_debug)
+                                .w_full()
+                                .min_w_0()
+                                .child(content),
+                        ),
                 );
             rows.push((format!("{key}").into(), row.into_any_element()));
         }
         let entity = cx.entity();
-        let list = rows.into_iter().fold(
-            Reorder::new((id.clone(), "blocks")).on_reorder(move |from, to, _, cx| {
-                entity.update(cx, |editor, cx| editor.move_block(from, to, cx))
-            }),
-            |list, (key, row)| list.row(key, row),
-        );
+        let list = if self.disabled {
+            div()
+                .flex()
+                .flex_col()
+                .children(rows.into_iter().map(|(_, row)| row))
+                .into_any_element()
+        } else {
+            rows.into_iter()
+                .fold(
+                    Reorder::new((id.clone(), "blocks")).on_reorder(move |from, to, _, cx| {
+                        entity.update(cx, |editor, cx| editor.move_block(from, to, cx))
+                    }),
+                    |list, (key, row)| list.row(key, row),
+                )
+                .into_any_element()
+        };
         let (start, editor) = (cx.entity(), cx.entity());
         let caret = canvas(
             move |_, window, cx| editor.update(cx, |editor, cx| editor.reveal_caret(window, cx)),
@@ -336,63 +402,74 @@ impl Render for BlockEditor {
         let column = div()
             .flex()
             .flex_col()
-            .capture_action(cx.listener(|editor, _: &Copy, _, cx| {
-                if editor.copy_span(cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|editor, _: &Cut, window, cx| {
-                if editor.copy_span(cx) {
-                    cx.stop_propagation();
-                    editor.collapse_span(Put::Nothing, window, cx);
-                }
-            }))
-            .capture_action(cx.listener(|editor, _: &Delete, window, cx| {
-                if editor.collapse_span(Put::Nothing, window, cx).is_some() {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|editor, _: &DeleteWordLeft, window, cx| {
-                if editor.collapse_span(Put::Nothing, window, cx).is_some() {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|editor, _: &Undo, window, cx| {
-                cx.stop_propagation();
-                editor.undo(window, cx);
-            }))
-            .capture_action(cx.listener(|editor, _: &Redo, window, cx| {
-                cx.stop_propagation();
-                editor.redo(window, cx);
-            }))
+            .when(!self.disabled, |column| {
+                column
+                    .capture_action(cx.listener(|editor, _: &Copy, _, cx| {
+                        if editor.copy_span(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|editor, _: &Cut, window, cx| {
+                        if editor.copy_span(cx) {
+                            cx.stop_propagation();
+                            editor.collapse_span(Put::Nothing, window, cx);
+                        }
+                    }))
+                    .capture_action(cx.listener(|editor, _: &Delete, window, cx| {
+                        if editor.collapse_span(Put::Nothing, window, cx).is_some() {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|editor, _: &DeleteWordLeft, window, cx| {
+                        if editor.collapse_span(Put::Nothing, window, cx).is_some() {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|editor, _: &Undo, window, cx| {
+                        cx.stop_propagation();
+                        editor.undo(window, cx);
+                    }))
+                    .capture_action(cx.listener(|editor, _: &Redo, window, cx| {
+                        cx.stop_propagation();
+                        editor.redo(window, cx);
+                    }))
+            })
             .child(list)
             .child(
                 div()
                     .id((id.clone(), "end"))
+                    .debug_selector(|| "block-editor-end".into())
                     .min_h_8()
                     .cursor_text()
                     .text_color(colors.fg_subtle)
                     .when(self.blocks.is_empty(), |end| end.child("Press to write"))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        start.update(cx, |editor, cx| {
-                            let last = editor.blocks.last().map(|block| block.key);
-                            editor.insert(
-                                last,
-                                BlockData::new(BlockKind::Paragraph, [""]),
-                                window,
-                                cx,
-                            );
-                        });
+                    .when(!self.disabled, move |end| {
+                        end.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            start.update(cx, |editor, cx| {
+                                let last = editor.blocks.last().map(|block| block.key);
+                                editor.insert(
+                                    last,
+                                    BlockData::new(BlockKind::Paragraph, [""]),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        })
                     }),
             )
             .child(caret)
             .when(self.pressing(), |column| {
                 column.child(self.drag_listener(cx))
             });
-        ScrollArea::new(id)
+        div()
             .size_full()
-            .track_scroll(&self.scroll)
-            .child(column)
+            .debug_selector(|| "block-editor-scroll".into())
+            .child(
+                ScrollArea::new(id)
+                    .size_full()
+                    .track_scroll(&self.scroll)
+                    .child(column),
+            )
     }
 }

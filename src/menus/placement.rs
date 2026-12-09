@@ -1,4 +1,12 @@
-use gpui::{Bounds, Pixels, Point, Size, point};
+use gpui::{Bounds, Pixels, Point, Size, point, size};
+
+fn menu_margin() -> Pixels {
+    Pixels::from(8.)
+}
+
+fn menu_gap() -> Pixels {
+    Pixels::from(6.)
+}
 
 pub(super) fn bounded(
     bounds: Bounds<Pixels>,
@@ -10,6 +18,28 @@ pub(super) fn bounded(
     Bounded {
         bounds: area(bounds, window.viewport_size()),
         from,
+        above: None,
+        child: content.into_any_element(),
+    }
+}
+
+fn menu_area(viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let margin = menu_margin();
+    let horizontal = (viewport.width - margin * 2.).max(Pixels::ZERO);
+    let vertical = (viewport.height - margin * 2.).max(Pixels::ZERO);
+    Bounds::new(point(margin, margin), size(horizontal, vertical))
+}
+
+pub(super) fn above(
+    anchor: Bounds<Pixels>,
+    content: impl gpui::IntoElement,
+    window: &gpui::Window,
+    _: &gpui::App,
+) -> Bounded {
+    Bounded {
+        bounds: menu_area(window.viewport_size()),
+        from: anchor.bottom_left(),
+        above: Some(anchor),
         child: content.into_any_element(),
     }
 }
@@ -17,6 +47,7 @@ pub(super) fn bounded(
 pub(super) struct Bounded {
     bounds: Bounds<Pixels>,
     from: Point<Pixels>,
+    above: Option<Bounds<Pixels>>,
     child: gpui::AnyElement,
 }
 
@@ -54,7 +85,10 @@ impl gpui::Element for Bounded {
         cx: &mut gpui::App,
     ) {
         let size = window.layout_bounds(*child).size;
-        let offset = position(self.from, size, self.bounds) - bounds.origin;
+        let from = self.above.map_or(self.from, |anchor| {
+            above_position(anchor, size, self.bounds)
+        });
+        let offset = position(from, size, self.bounds) - bounds.origin;
         window.with_content_mask(
             Some(gpui::ContentMask {
                 bounds: self.bounds,
@@ -101,9 +135,25 @@ pub(super) fn root(
         theme::{ActiveTheme, ControlSize},
     };
     use gpui::{AnimationExt, IntoElement, ParentElement, Styled};
+    if spot == Spot::Above {
+        let panel = if let Some(bounds) = menu.usable_bounds {
+            Bounded {
+                bounds: area(bounds, window.viewport_size()),
+                from: anchor.bottom_left(),
+                above: Some(anchor),
+                child: content.into_any_element(),
+            }
+        } else {
+            above(anchor, content, window, cx)
+        };
+        return raise((id.clone(), "panel"), panel)
+            .with_priority(1)
+            .into_any_element();
+    }
     let from = match spot {
         Spot::Under => anchor.bottom_left(),
         Spot::At(point) => point,
+        Spot::Above => unreachable!("handled above"),
     };
     if let Some(bounds) = menu.usable_bounds {
         return raise(
@@ -146,6 +196,7 @@ pub(super) fn root(
         )
         .with_priority(1)
         .into_any_element(),
+        Spot::Above => unreachable!("handled above"),
     }
 }
 
@@ -171,6 +222,19 @@ pub(super) fn position(
         from.x.min(area.right() - size.width).max(area.left()),
         from.y.min(area.bottom() - size.height).max(area.top()),
     )
+}
+
+/// Mirrors the Go menu's explicit `placement == "top"` branch using the measured panel size.
+pub(super) fn above_position(
+    anchor: Bounds<Pixels>,
+    panel: Size<Pixels>,
+    area: Bounds<Pixels>,
+) -> Point<Pixels> {
+    let gap = menu_gap();
+    let above = anchor.top() - panel.height - gap;
+    let below = anchor.bottom() + gap;
+    let top = if above >= area.top() { above } else { below };
+    point(anchor.left(), top)
 }
 
 #[cfg(test)]
@@ -228,5 +292,34 @@ mod tests {
         assert_eq!(menu.filtered("Map").usable_bounds, Some(bounds));
         assert_eq!(menu.filtered("missing").usable_bounds, Some(bounds));
         assert_eq!(Menu::new().filtered("").usable_bounds, None);
+    }
+
+    #[test]
+    fn explicit_top_uses_measured_panel_height_and_preserves_go_fallbacks() {
+        let area = Bounds::new(point(px(8.), px(8.)), size(px(374.), px(828.)));
+        let panel = size(px(180.), px(200.));
+        let middle = Bounds::new(point(px(250.), px(500.)), size(px(80.), px(32.)));
+        assert_eq!(
+            position(above_position(middle, panel, area), panel, area),
+            point(px(202.), px(294.)),
+        );
+
+        let top_edge = Bounds::new(point(px(24.), px(40.)), size(px(80.), px(32.)));
+        assert_eq!(
+            position(above_position(top_edge, panel, area), panel, area),
+            point(px(24.), px(78.)),
+        );
+
+        let right_edge = Bounds::new(point(px(360.), px(500.)), size(px(24.), px(32.)));
+        assert_eq!(
+            position(above_position(right_edge, panel, area), panel, area),
+            point(px(202.), px(294.)),
+        );
+
+        let tall = size(px(180.), px(900.));
+        assert_eq!(
+            position(above_position(middle, tall, area), tall, area),
+            point(px(202.), px(8.)),
+        );
     }
 }

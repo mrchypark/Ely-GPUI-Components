@@ -57,6 +57,9 @@ fn media_of(kind: &mut BlockKind) -> Option<&mut Media> {
 impl BlockEditor {
     /// Sets a picture's width while its edge is dragged; the drag's start records undo.
     pub(super) fn resize(&mut self, key: u64, width: f32, first: bool, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -73,6 +76,9 @@ impl BlockEditor {
     }
 
     pub(crate) fn align(&mut self, key: u64, align: Align, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -94,6 +100,7 @@ pub(super) fn media(
     cx: &mut Context<BlockEditor>,
 ) -> AnyElement {
     let (key, id) = (block.key, BlockEditor::id(cx));
+    let disabled = editor.disabled;
     let colors = look.colors.clone();
     let caption = div()
         .text_size(look.small)
@@ -132,6 +139,7 @@ pub(super) fn media(
                         Button::new((id.clone(), format!("open-{key}")), "Open")
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(disabled)
                             .on_click(move |_, _, cx| cx.open_url(&address)),
                     ),
             )
@@ -163,17 +171,20 @@ pub(super) fn media(
                 }
             })
             .w_2()
-            .cursor_col_resize()
-            .on_drag(Resize { owner, key }, move |_, _, _, cx| {
-                entity.update(cx, |editor, cx| editor.resize(key, width, true, cx));
-                log::info!("image {key}: resize");
-                cx.new(|_| EmptyView)
+            .when(!disabled, |edge| {
+                edge.cursor_col_resize()
+                    .on_drag(Resize { owner, key }, move |_, _, _, cx| {
+                        entity.update(cx, |editor, cx| editor.resize(key, width, true, cx));
+                        log::info!("image {key}: resize");
+                        cx.new(|_| EmptyView)
+                    })
             })
     };
     let aligned = |align_to: Align, icon: IconName, cx: &mut Context<BlockEditor>| {
         IconButton::new((id.clone(), format!("align-{key}-{align_to:?}")), icon)
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .debug_selector(|| "image-align-button".to_string())
             .tooltip(format!("Align {align_to:?}").to_lowercase())
             .on_click(cx.listener(move |editor, _, _, cx| editor.align(key, align_to, cx)))
@@ -209,15 +220,19 @@ pub(super) fn media(
         .debug_selector(|| "image-picture".to_string())
         .relative()
         .w(bounds.size.width * width)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            press.update(cx, |revealed, cx| {
-                *revealed = true;
-                cx.notify();
-            });
+        .when(!disabled, |picture| {
+            picture.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                press.update(cx, |revealed, cx| {
+                    *revealed = true;
+                    cx.notify();
+                });
+            })
         })
         .child(
             img(source(&media.source))
                 .id((id.clone(), format!("img-{key}")))
+                .role(gpui::Role::Image)
+                .aria_label(media.alt.clone())
                 .w(bounds.size.width * width)
                 .rounded(look.radius),
         )
@@ -233,12 +248,14 @@ pub(super) fn media(
             div()
                 .id((id.clone(), format!("column-{key}")))
                 .w_full()
-                .on_drag_move(move |event: &gpui::DragMoveEvent<Resize>, _, cx| {
-                    if event.drag(cx).owner != owner || event.drag(cx).key != key {
-                        return;
-                    }
-                    let width = share(align, event.bounds, event.event.position.x);
-                    entity.update(cx, |editor, cx| editor.resize(key, width, false, cx));
+                .when(!disabled, |column| {
+                    column.on_drag_move(move |event: &gpui::DragMoveEvent<Resize>, _, cx| {
+                        if event.drag(cx).owner != owner || event.drag(cx).key != key {
+                            return;
+                        }
+                        let width = share(align, event.bounds, event.event.position.x);
+                        entity.update(cx, |editor, cx| editor.resize(key, width, false, cx));
+                    })
                 })
                 .child(
                     Measure::new(
@@ -295,15 +312,16 @@ pub(super) fn diagram(
 ) -> AnyElement {
     let (key, id) = (block.key, BlockEditor::id(cx));
     let text = block.fields[0].read(cx).text().to_string();
+    let dark = cx.theme().is_dark();
     let drawn = window.use_keyed_state((id.clone(), format!("drawn-{key}")), cx, |_, _| {
-        None::<(String, Result<Drawn, String>)>
+        None::<((String, bool), Result<Drawn, String>)>
     });
     let stale = drawn
         .read(cx)
         .as_ref()
-        .is_none_or(|(source, _)| *source != text);
+        .is_none_or(|((source, appearance), _)| *source != text || *appearance != dark);
     if stale && let Some(render) = &editor.diagram {
-        let picture = render(&text).map(|svg| Drawn {
+        let picture = render(&text, cx).map(|svg| Drawn {
             width: svg_width(&svg),
             image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
         });
@@ -315,7 +333,9 @@ pub(super) fn diagram(
                 "with an error"
             }
         );
-        drawn.update(cx, |drawn, _| *drawn = Some((text.clone(), picture)));
+        drawn.update(cx, |drawn, _| {
+            *drawn = Some(((text.clone(), dark), picture))
+        });
     }
     let colors = look.colors.clone();
     let shown: AnyElement = match (editor.diagram.is_some(), drawn.read(cx).clone()) {

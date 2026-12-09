@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, Styled, TestAppContext,
-    VisualTestContext, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, px,
 };
 
 use super::{Bench, bench, said, say, settle, tab, tap};
@@ -94,13 +94,16 @@ fn send_rests_without_an_address_and_while_sending(cx: &mut TestAppContext) {
 
 fn console(bench: &Bench, window: &mut Window, cx: &mut App, owner: Entity<Bench>) -> AnyElement {
     let draft = window.use_keyed_state("draft", cx, TextInput::new);
+    if bench.choice == 2 && !draft.read(cx).is_disabled() {
+        draft.update(cx, |draft, cx| draft.set_disabled(true, cx));
+    }
     let now: jiff::Timestamp = "2026-09-27T12:00:00Z".parse().expect("a time");
     let state = match bench.choice {
         0 => SocketState::Open,
         _ => SocketState::Closed,
     };
     let toggled = owner.clone();
-    WebSocketConsole::new(
+    let mut console = WebSocketConsole::new(
         "socket",
         "wss://example.com",
         state,
@@ -109,8 +112,11 @@ fn console(bench: &Bench, window: &mut Window, cx: &mut App, owner: Entity<Bench
         now,
         move |text, _, cx| say(&owner, format!("send {text}"), cx),
     )
-    .on_toggle(move |_, cx| say(&toggled, "toggle".into(), cx))
-    .into_any_element()
+    .on_toggle(move |_, cx| say(&toggled, "toggle".into(), cx));
+    if bench.choice == 3 {
+        console = console.disabled(false);
+    }
+    console.into_any_element()
 }
 
 /// Stops: Disconnect, the message field, then Send once it holds words.
@@ -160,6 +166,118 @@ fn a_closed_socket_sends_nothing_and_connect_asks_the_owner(cx: &mut TestAppCont
     tab(3, cx);
     tap("space", cx);
     assert_eq!(said(&host, cx), ["toggle"]);
+}
+
+struct ConsoleProbe {
+    draft: Entity<TextInput>,
+    explicit_reenable: bool,
+}
+
+impl Render for ConsoleProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut console = WebSocketConsole::new(
+            "probe",
+            "wss://example.com",
+            SocketState::Closed,
+            [],
+            &self.draft,
+            "2026-09-27T12:00:00Z".parse().expect("a time"),
+            |_, _, _| {},
+        );
+        if self.explicit_reenable {
+            console = console.disabled(false);
+        }
+        div().w(px(320.0)).child(console)
+    }
+}
+
+#[gpui::test]
+fn a_default_console_preserves_held_disabled_state_and_explicit_false_reenables(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::theme::Theme::init);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let draft = cx.new(|cx| TextInput::new(window, cx));
+        draft.update(cx, |draft, cx| draft.set_disabled(true, cx));
+        ConsoleProbe {
+            draft,
+            explicit_reenable: false,
+        }
+    });
+    settle(cx);
+    assert!(host.read_with(cx, |probe, cx| probe.draft.read(cx).is_disabled()));
+    host.update(cx, |probe, cx| {
+        probe.explicit_reenable = true;
+        cx.notify();
+    });
+    settle(cx);
+    assert!(!host.read_with(cx, |probe, cx| probe.draft.read(cx).is_disabled()));
+}
+
+struct GraphQLResponseProbe {
+    query: Entity<CodeEditor>,
+    variables: Entity<CodeEditor>,
+    search: Entity<TextInput>,
+    disabled: Option<bool>,
+}
+
+impl Render for GraphQLResponseProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut explorer = GraphQLExplorer::new(
+            "response-probe",
+            [],
+            &self.query,
+            &self.variables,
+            &self.search,
+            |_, _, _, _| {},
+        )
+        .answer(r#"{"data":{"value":1}}"#);
+        if let Some(disabled) = self.disabled {
+            explorer = explorer.disabled(disabled);
+        }
+        explorer
+    }
+}
+
+#[gpui::test]
+fn graphql_answer_preserves_owned_input_flags_and_applies_explicit_disabled_updates(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::init_for_tests);
+    let (host, vcx) = cx.add_window_view(|window, cx| {
+        let query = cx.new(|cx| CodeEditor::new("{ a }", window, cx));
+        let variables = cx.new(|cx| CodeEditor::new("{}", window, cx));
+        let search = cx.new(|cx| TextInput::new(window, cx));
+        query.update(cx, |query, cx| query.set_disabled(true, window, cx));
+        search.update(cx, |search, cx| search.set_disabled(true, cx));
+        GraphQLResponseProbe {
+            query,
+            variables,
+            search,
+            disabled: None,
+        }
+    });
+    settle(vcx);
+    host.read_with(vcx, |probe, cx| {
+        assert!(probe.query.read(cx).is_disabled());
+        assert!(!probe.variables.read(cx).is_disabled());
+        assert!(
+            probe.search.read(cx).is_disabled(),
+            "the answer viewer must preserve the caller's search flag"
+        );
+    });
+    for disabled in [false, true, false] {
+        host.update(vcx, |probe, cx| {
+            probe.disabled = Some(disabled);
+            cx.notify();
+        });
+        settle(vcx);
+        host.read_with(vcx, |probe, cx| {
+            assert_eq!(probe.query.read(cx).is_disabled(), disabled);
+            assert_eq!(probe.variables.read(cx).is_disabled(), disabled);
+            assert_eq!(probe.search.read(cx).is_disabled(), disabled);
+        });
+    }
 }
 
 fn saved(_: &Bench, _: &mut Window, _: &mut App, owner: Entity<Bench>) -> AnyElement {

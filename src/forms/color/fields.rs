@@ -33,13 +33,19 @@ pub(crate) type Commit = Rc<dyn Fn(Hsva, &mut Window, &mut App)>;
 pub(crate) type SetFormat = Rc<dyn Fn(Format, &mut Window, &mut App)>;
 
 /// A select of the three formats.
-pub(crate) fn format_select(id: &ElementId, format: Format, set: SetFormat) -> Select {
+pub(crate) fn format_select(
+    id: &ElementId,
+    format: Format,
+    set: SetFormat,
+    disabled: bool,
+) -> Select {
     Select::new(
         (id.clone(), "format"),
         Format::ALL.map(|format| Choice::new(format.label(), format.label())),
     )
     .selected(format.label())
     .size(ControlSize::Md)
+    .disabled(disabled)
     .on_change(move |label: &SharedString, window, cx| {
         let format = Format::ALL
             .into_iter()
@@ -58,9 +64,11 @@ fn part(
     max: f32,
     set: impl Fn(f32) -> Hsva + 'static,
     commit: Commit,
+    disabled: bool,
 ) -> ScrubInput {
     ScrubInput::new(id, label, f64::from(value.round()))
         .range(0.0, f64::from(max))
+        .disabled(disabled)
         .on_change(move |value, window, cx| commit(set(value as f32), window, cx))
 }
 
@@ -71,6 +79,7 @@ pub(crate) fn typed_fields(
     color: Hsva,
     hex_field: &Entity<TextInput>,
     commit: Commit,
+    disabled: bool,
     cx: &App,
 ) -> Div {
     let stack = div().flex().flex_col().gap_1();
@@ -97,6 +106,7 @@ pub(crate) fn typed_fields(
                     255.0,
                     channel(|c| &mut c.r),
                     commit.clone(),
+                    disabled,
                 ))
                 .child(part(
                     (id.clone(), "green").into(),
@@ -105,6 +115,7 @@ pub(crate) fn typed_fields(
                     255.0,
                     channel(|c| &mut c.g),
                     commit.clone(),
+                    disabled,
                 ))
                 .child(part(
                     (id.clone(), "blue").into(),
@@ -113,6 +124,7 @@ pub(crate) fn typed_fields(
                     255.0,
                     channel(|c| &mut c.b),
                     commit,
+                    disabled,
                 ))
         }
         Format::Hsv => stack
@@ -123,6 +135,7 @@ pub(crate) fn typed_fields(
                 360.0,
                 move |h| Hsva { h, ..color },
                 commit.clone(),
+                disabled,
             ))
             .child(part(
                 (id.clone(), "saturation").into(),
@@ -134,6 +147,7 @@ pub(crate) fn typed_fields(
                     ..color
                 },
                 commit.clone(),
+                disabled,
             ))
             .child(part(
                 (id.clone(), "value").into(),
@@ -145,6 +159,7 @@ pub(crate) fn typed_fields(
                     ..color
                 },
                 commit,
+                disabled,
             )),
     }
 }

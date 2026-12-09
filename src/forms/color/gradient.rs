@@ -15,83 +15,21 @@ use crate::{
     theme::{ActiveTheme, ControlSize, Radius},
 };
 
-/// A color at a place along a gradient, from 0 to 1.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GradientStop {
-    pub at: f32,
-    pub color: Hsla,
-}
-
-/// The color at `t` along stops sorted by place.
-#[path = "gradient_stops.rs"]
-mod stops;
-
+#[path = "gradient_state.rs"]
+mod state;
+pub use state::GradientStop;
 #[cfg(test)]
-pub(crate) use stops::color_at;
-pub(crate) use stops::{added, moved, removed};
-
-/// A stop handle being dragged; the grabbed stop is the chosen one.
-struct Handle {
-    owner: EntityId,
-}
-
-#[derive(Clone)]
-struct TouchDrag {
-    x: Pixels,
-    stops: Vec<GradientStop>,
-    index: usize,
-}
-
-#[derive(Clone)]
-enum TouchState {
-    Pending { start_x: Pixels },
-    Drag(TouchDrag),
-    Momentum,
-}
-
-type OnStops = Rc<dyn Fn(&[GradientStop], &mut Window, &mut App)>;
-type SetStops = Rc<dyn Fn(Vec<GradientStop>, usize, &mut Window, &mut App)>;
-type Live = Entity<Seeded<Vec<GradientStop>>>;
-
-/// The stops and the chosen index as they stand when a handler runs.
-fn now(live: &Live, chosen: &Entity<usize>, cx: &App) -> (Vec<GradientStop>, usize) {
-    let stops = live.read(cx).value.clone();
-    let at = (*chosen.read(cx)).min(stops.len() - 1);
-    (stops, at)
-}
-
-fn grabbed(
-    stops: &[GradientStop],
-    bounds: Bounds<Pixels>,
-    x: Pixels,
-    selected: usize,
-    hit: Pixels,
-) -> Option<usize> {
-    let mut nearest = None;
-    for (index, stop) in stops.iter().enumerate() {
-        let center = bounds.left() + bounds.size.width * stop.at;
-        let distance = (x - center).abs();
-        if distance <= hit * 0.5 && nearest.is_none_or(|(best, _)| distance <= best) {
-            nearest = Some((distance, index));
-        }
-    }
-    let (distance, topmost) = nearest?;
-    let selected_distance = {
-        let center = bounds.left() + bounds.size.width * stops[selected].at;
-        (x - center).abs()
-    };
-    Some(if selected_distance == distance {
-        selected
-    } else {
-        topmost
-    })
-}
+use state::color_at;
+use state::{
+    Handle, OnStops, SetStops, TouchDrag, TouchState, added, grabbed, moved, now, removed,
+};
 
 /// A gradient bar with stops beneath. Drag a stop by pointer or touch, tap the bar to add one, Delete or the touch button removes it.
 #[derive(IntoElement)]
 pub struct GradientEditor {
     id: ElementId,
     stops: Vec<GradientStop>,
+    disabled: bool,
     on_change: Option<OnStops>,
 }
 
@@ -107,6 +45,7 @@ impl GradientEditor {
         Self {
             id: id.into(),
             stops,
+            disabled: false,
             on_change: None,
         }
     }
@@ -118,10 +57,16 @@ impl GradientEditor {
         self.on_change = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for GradientEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let live = use_seeded((self.id.clone(), "stops"), self.stops, window, cx);
         let chosen = window.use_keyed_state((self.id.clone(), "chosen"), cx, |_, _| 0usize);
         let touch =
@@ -134,7 +79,13 @@ impl RenderOnce for GradientEditor {
         let owner = window
             .use_keyed_state((self.id.clone(), "drag"), cx, |_, _| ())
             .entity_id();
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
+        if disabled {
+            if focus.is_focused(window) {
+                window.blur(cx);
+            }
+            touch.update(cx, |touch, _| *touch = None);
+        }
         let focused = focus.is_focused(window);
         let commit: SetStops = {
             let (id, live, chosen, on_change) = (
@@ -144,6 +95,9 @@ impl RenderOnce for GradientEditor {
                 self.on_change,
             );
             Rc::new(move |next, ix, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!(
                     "gradient editor {id:?}: {} stops, stop {ix} chosen",
                     next.len()
@@ -212,7 +166,7 @@ impl RenderOnce for GradientEditor {
             .w_full()
             .h(theme.control_height(ControlSize::Md))
             .map(|bar| theme.touch_target(bar))
-            .cursor_crosshair()
+            .when(!disabled, |bar| bar.cursor_crosshair())
             .child(checker(small, cx))
             .children(bands)
             .child(
@@ -230,6 +184,9 @@ impl RenderOnce for GradientEditor {
                 .size_full(),
             )
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                if disabled {
+                    return;
+                }
                 cx.stop_propagation();
                 let bounds = *press.read(cx);
                 let t = (event.position.x - bounds.left()) / bounds.size.width;
@@ -254,14 +211,17 @@ impl RenderOnce for GradientEditor {
                     colors.border_strong
                 })
                 .bg(stop.color)
-                .cursor_grab()
-                .on_drag(Handle { owner }, |_, _, _, cx| cx.new(|_| EmptyView))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    pick.update(cx, |chosen, cx| {
-                        *chosen = ix;
-                        cx.notify();
-                    })
+                .when(!disabled, |handle| {
+                    handle
+                        .cursor_grab()
+                        .on_drag(Handle { owner }, |_, _, _, cx| cx.new(|_| EmptyView))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            pick.update(cx, |chosen, cx| {
+                                *chosen = ix;
+                                cx.notify();
+                            })
+                        })
                 })
         });
         let (drag_live, drag_chosen, drag) = (live.clone(), chosen.clone(), commit.clone());
@@ -274,11 +234,11 @@ impl RenderOnce for GradientEditor {
         let rail = div()
             .id((self.id.clone(), "stops"))
             .debug_selector(|| format!("{rail_debug}-rail"))
-            .track_focus(&focus)
+            .when(!disabled, |rail| rail.track_focus(&focus))
             .relative()
             .h(knob)
             .on_drag_move(move |event: &DragMoveEvent<Handle>, window, cx| {
-                if event.drag(cx).owner != owner {
+                if disabled || event.drag(cx).owner != owner {
                     return;
                 }
                 let bounds = event.bounds;
@@ -288,6 +248,9 @@ impl RenderOnce for GradientEditor {
                 drag(next, ix, window, cx);
             })
             .on_key_down(move |event, window, cx| {
+                if disabled {
+                    return;
+                }
                 let (stops, at) = now(&key_live, &key_chosen, cx);
                 let (next, ix) = match event.keystroke.key.as_str() {
                     "left" => moved(&stops, at, stops[at].at - 0.01),
@@ -307,6 +270,7 @@ impl RenderOnce for GradientEditor {
                 .debug_selector(move || format!("{remove_debug}-remove"))
                 .variant(ButtonVariant::Ghost)
                 .tooltip("Remove stop")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     let (stops, at) = now(&remove_live, &remove_chosen, cx);
                     let (next, at) = removed(&stops, at);
@@ -321,7 +285,7 @@ impl RenderOnce for GradientEditor {
             .w_full()
             .h(rail_height)
             .child(rail.absolute().left(side).right(side).top(rail_top).h(knob))
-            .when(theme.touch_mode, |area| {
+            .when(theme.touch_mode && !disabled, |area| {
                 area.on_scroll(move |event, window, cx| {
                     if event.source != ScrollSource::Touch {
                         return;
@@ -463,13 +427,13 @@ impl RenderOnce for GradientEditor {
                     ),
             )
             .child(
-                ColorPicker::new((self.id, "color"), stops[at].color).on_change(
-                    move |color, window, cx| {
+                ColorPicker::new((self.id, "color"), stops[at].color)
+                    .disabled(disabled)
+                    .on_change(move |color, window, cx| {
                         let (mut next, at) = now(&edit_live, &edit_chosen, cx);
                         next[at].color = color;
                         edit(next, at, window, cx);
-                    },
-                ),
+                    }),
             )
     }
 }

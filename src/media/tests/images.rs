@@ -3,7 +3,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use gpui::{
     Bounds, Context, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled, TestAppContext,
-    TouchPhase, VisualTestContext, Window, div, point, px,
+    TouchDragEvent, TouchPhase, VisualTestContext, Window, div, point, px,
 };
 
 use super::{picture, press, settle, setup};
@@ -126,6 +126,37 @@ fn a_drag_pans_to_the_edge_and_keeps_going_past_the_stage(cx: &mut TestAppContex
     assert!(
         (picture.right() - (stage.right() - px(1.0))).abs() < px(0.5),
         "the right edge stops at the stage's: {picture:?} in {stage:?}"
+    );
+}
+
+#[gpui::test]
+fn a_native_touch_drag_moves_the_rendered_overhanging_picture(cx: &mut TestAppContext) {
+    let cx = viewing(picture("touch-pan", 400, 300), cx);
+    focus_stage(cx);
+    for _ in 0..3 {
+        press("=", cx);
+    }
+    let stage = cx
+        .debug_bounds("image-viewer-stage")
+        .expect("the stage draws");
+    let start = stage.center();
+    let end = start - point(px(40.0), px(0.0));
+    let before = shown(cx);
+    for (phase, position) in [
+        (TouchPhase::Started, start),
+        (TouchPhase::Moved, end),
+        (TouchPhase::Ended, end),
+    ] {
+        cx.simulate_event(TouchDragEvent {
+            phase,
+            start_position: start,
+            position,
+        });
+        settle(cx);
+    }
+    assert!(
+        shown(cx).left() < before.left(),
+        "the real touch drag must move the rendered picture"
     );
 }
 

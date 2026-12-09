@@ -213,6 +213,7 @@ type OnToggle = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 pub struct McpServerList {
     id: ElementId,
     servers: Vec<McpServer>,
+    disabled: bool,
     on_toggle: Option<OnToggle>,
 }
 
@@ -221,8 +222,15 @@ impl McpServerList {
         Self {
             id: id.into(),
             servers: servers.into_iter().collect(),
+            disabled: false,
             on_toggle: None,
         }
+    }
+
+    /// Keeps server status readable while disabling each switch.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Gets a server's key and whether it is now on.
@@ -238,6 +246,7 @@ impl McpServerList {
 impl RenderOnce for McpServerList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        let disabled = self.disabled;
         List::new()
             .divided()
             .children(self.servers.into_iter().map(|server| {
@@ -253,6 +262,7 @@ impl RenderOnce for McpServerList {
                         (self.id.clone(), format!("switch-{}", server.key)),
                         server.state != ServerState::Off,
                     )
+                    .disabled(disabled)
                     .on_change(move |on, window, cx| {
                         log::info!("mcp server {key}: {}", if on { "on" } else { "off" });
                         toggle(&key, on, window, cx)

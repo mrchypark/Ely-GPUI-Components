@@ -2,7 +2,7 @@ use super::FileGrid;
 use crate::{
     files::tests::{press, settle, then},
     lists::DirEntry,
-    theme::Theme,
+    theme::{ActiveTheme, TextSize, Theme},
 };
 use gpui::{
     Context, Entity, IntoElement, Modifiers, ParentElement, Render, SharedString, Styled,
@@ -42,7 +42,7 @@ impl Render for Host {
                 open.update(cx, |host, _| host.opens.push(entry.name().to_string()))
             });
         }
-        div().w(px(390.)).child(grid)
+        div().w_full().p_3().child(grid)
     }
 }
 
@@ -162,4 +162,55 @@ fn desktop_keeps_enter_open_without_touch_action(cx: &mut TestAppContext) {
     press("home", cx);
     press("enter", cx);
     view.read_with(cx, |host, _| assert_eq!(host.opens, ["a"]));
+}
+
+#[gpui::test]
+fn touch_grid_keeps_maximum_text_tiles_and_full_file_names_inside_phone_widths(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = fixture(cx, true);
+    view.update(cx, |host, cx| {
+        host.names = vec![
+            "A complete file name that remains readable at maximum text size",
+            "Another complete file name that remains readable at maximum text size",
+        ];
+        cx.notify();
+    });
+    cx.update(|window, _| window.set_rem_size(px(16. * 53. / 17.)));
+
+    for width in [320., 402.] {
+        cx.simulate_resize(size(px(width), px(1_180.)));
+        settle(cx);
+
+        let grid = cx.debug_bounds("file-grid").expect("grid");
+        let line_height = cx.update(|window, cx| {
+            cx.theme()
+                .text_size(TextSize::Sm)
+                .to_pixels(window.rem_size())
+                * crate::typography::LEADING
+        });
+        for (ix, tile_selector, name_selector) in [
+            (0, "file-grid-tile-0", "file-name 0"),
+            (1, "file-grid-tile-1", "file-name 1"),
+        ] {
+            let tile = cx.debug_bounds(tile_selector).expect("file tile");
+            let name = cx.debug_bounds(name_selector).expect("file name");
+            assert!(
+                tile.left() >= grid.left() && tile.right() <= grid.right(),
+                "{width}px tile {ix} remains inside its grid: {tile:?}, {grid:?}"
+            );
+            assert!(
+                name.left() >= tile.left() && name.right() <= tile.right(),
+                "{width}px file name {ix} remains inside its tile: {name:?}, {tile:?}"
+            );
+            assert!(
+                name.size.width > px(24.),
+                "{width}px file name {ix} retains readable width: {name:?}"
+            );
+            assert!(
+                name.size.height > line_height * 1.5,
+                "{width}px file name {ix} wraps instead of truncating: {name:?}"
+            );
+        }
+    }
 }

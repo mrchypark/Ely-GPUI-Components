@@ -4,9 +4,10 @@ use std::{
 };
 
 use gpui::{
-    App, Div, ElementId, ExternalPaths, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, prelude::*,
+    App, Bounds, Div, Element, ElementId, ExternalPaths, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, PathPromptOptions, Pixels,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, prelude::*,
 };
 
 use super::{
@@ -20,6 +21,84 @@ use crate::{
 };
 
 type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
+
+/// Preserves a control's accessibility node while marking it read-only.
+struct A11yReadOnly<E> {
+    inner: E,
+}
+
+impl<E> A11yReadOnly<E> {
+    fn new(inner: E) -> Self {
+        Self { inner }
+    }
+}
+
+impl<E: Element> Element for A11yReadOnly<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.inner.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.inner.source_location()
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.inner.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.inner
+            .prepaint(id, inspector_id, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner
+            .paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+    }
+
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        self.inner.write_a11y_info(node);
+        node.set_read_only();
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut gpui::A11ySubtreeBuilder,
+    ) {
+        self.inner.a11y_synthetic_children(prepaint, builder);
+    }
+}
 
 /// The files a drop brings, or why it is refused.
 pub(crate) fn dropped(paths: &[PathBuf], multiple: bool) -> Result<Vec<PathBuf>, &'static str> {
@@ -134,6 +213,7 @@ pub struct FileInput {
     id: ElementId,
     paths: Vec<PathBuf>,
     multiple: bool,
+    disabled: bool,
     on_change: Option<OnPaths>,
 }
 
@@ -143,6 +223,7 @@ impl FileInput {
             id: id.into(),
             paths: paths.into_iter().collect(),
             multiple: false,
+            disabled: false,
             on_change: None,
         }
     }
@@ -150,6 +231,12 @@ impl FileInput {
     /// Takes several files at once.
     pub fn multiple(mut self) -> Self {
         self.multiple = true;
+        self
+    }
+
+    /// Keeps the current file caption visible while disabling browse and drop interaction.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -170,11 +257,15 @@ impl RenderOnce for FileInput {
             self.id,
             self.paths.len()
         );
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let disabled = self.disabled;
+        let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
         let what = SharedString::from(format!("file input {:?}", self.id));
         let set: OnPaths = {
             let (what, on_change) = (what.clone(), self.on_change);
             Rc::new(move |paths, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("{what}: {} files", paths.len());
                 if let Some(on_change) = &on_change {
                     on_change(paths, window, cx);
@@ -193,27 +284,36 @@ impl RenderOnce for FileInput {
         };
         let (multiple, browse, clear) = (self.multiple, set.clone(), set.clone());
         let browse_what = what.clone();
+        let field = field_button(
+            self.id.clone(),
+            &focus,
+            ControlSize::Md,
+            disabled,
+            window,
+            cx,
+        );
         let subtle = cx.theme().colors.fg_subtle;
-        let field = field_button(self.id.clone(), &focus, ControlSize::Md, false, window, cx)
-            .cursor_pointer()
-            .on_click(move |_, window, cx| {
-                let browse = browse.clone();
-                choose(
-                    browse_what.clone(),
-                    files(multiple),
-                    window,
-                    cx,
-                    move |paths, window, cx| browse(paths, window, cx),
-                );
+        let field = field
+            .when(!disabled, |field| {
+                field.cursor_pointer().on_click(move |_, window, cx| {
+                    let browse = browse.clone();
+                    choose(
+                        browse_what.clone(),
+                        files(multiple),
+                        window,
+                        cx,
+                        move |paths, window, cx| browse(paths, window, cx),
+                    );
+                })
             })
             .child(Icon::new(IconName::File).size(IconSize::Sm).color(subtle))
             .child(field_text(
                 text.map(SharedString::from),
                 placeholder.into(),
-                false,
+                disabled,
                 cx,
             ))
-            .when(!self.paths.is_empty(), |field| {
+            .when(!disabled && !self.paths.is_empty(), |field| {
                 field.child(
                     IconButton::new((self.id.clone(), "clear"), IconName::X)
                         .size(ControlSize::Sm)
@@ -225,7 +325,11 @@ impl RenderOnce for FileInput {
                         }),
                 )
             });
-        target(field, what, (multiple, &[]), set)
+        if disabled {
+            field
+        } else {
+            target(field, what, (multiple, &[]), set)
+        }
     }
 }
 
@@ -233,9 +337,11 @@ impl RenderOnce for FileInput {
 #[derive(IntoElement)]
 pub struct DropZone {
     id: ElementId,
+    label: Option<SharedString>,
     hint: Option<SharedString>,
     multiple: bool,
     kinds: &'static [&'static str],
+    disabled: bool,
     on_drop: Option<OnPaths>,
 }
 
@@ -243,11 +349,19 @@ impl DropZone {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            label: None,
             hint: None,
             multiple: false,
             kinds: &[],
+            disabled: false,
             on_drop: None,
         }
+    }
+
+    /// Replaces the default drop prompt while preserving the zone's behavior.
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.label = Some(text.into());
+        self
     }
 
     /// Takes only files of these kinds, by extension, such as `PICTURES`.
@@ -268,6 +382,12 @@ impl DropZone {
         self
     }
 
+    /// Keeps the prompt visible but rejects browse, drop, focus, and hover interaction.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn on_drop(
         mut self,
         handler: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static,
@@ -280,9 +400,13 @@ impl DropZone {
 impl RenderOnce for DropZone {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let what = SharedString::from(format!("drop zone {:?}", self.id));
+        let disabled = self.disabled;
         let take: OnPaths = {
             let (what, on_drop) = (what.clone(), self.on_drop);
             Rc::new(move |paths, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("{what}: took {} files", paths.len());
                 if let Some(on_drop) = &on_drop {
                     on_drop(paths, window, cx);
@@ -293,8 +417,41 @@ impl RenderOnce for DropZone {
         let colors = &theme.colors;
         let (multiple, kinds, chosen, browse_what) =
             (self.multiple, self.kinds, take.clone(), what.clone());
+        let default_label = if multiple {
+            SharedString::from("Drop files here")
+        } else {
+            SharedString::from("Drop a file here")
+        };
+        let label = self.label.unwrap_or(default_label);
+        let selector_id = self.id.clone();
+        let browse = Button::new((self.id, "browse"), "Browse…")
+            .debug_selector(|| "drop-zone-browse".into())
+            .size(ControlSize::Sm)
+            .disabled(disabled)
+            .on_click(move |_, window, cx| {
+                if disabled {
+                    return;
+                }
+                let take = chosen.clone();
+                browse(
+                    browse_what.clone(),
+                    multiple,
+                    kinds,
+                    window,
+                    cx,
+                    move |paths, window, cx| take(paths, window, cx),
+                );
+            });
+        let browse = if disabled {
+            A11yReadOnly::new(browse.into_element()).into_any_element()
+        } else {
+            browse.into_any_element()
+        };
         let zone = div()
-            .id(self.id.clone())
+            .id(selector_id.clone())
+            .debug_selector(|| "drop-zone-surface".into())
+            .role(Role::Group)
+            .aria_label(label.clone())
             .flex()
             .flex_col()
             .items_center()
@@ -310,11 +467,7 @@ impl RenderOnce for DropZone {
                     .size(IconSize::Lg)
                     .color(colors.fg_muted),
             )
-            .child(div().text_color(colors.fg).child(if multiple {
-                "Drop files here"
-            } else {
-                "Drop a file here"
-            }))
+            .child(div().text_color(colors.fg).child(label))
             .when_some(self.hint, |zone, hint| {
                 zone.child(
                     div()
@@ -323,80 +476,15 @@ impl RenderOnce for DropZone {
                         .child(hint),
                 )
             })
-            .child(
-                div().pt_2().child(
-                    Button::new((self.id, "browse"), "Browse…")
-                        .size(ControlSize::Sm)
-                        .on_click(move |_, window, cx| {
-                            let take = chosen.clone();
-                            browse(
-                                browse_what.clone(),
-                                multiple,
-                                kinds,
-                                window,
-                                cx,
-                                move |paths, window, cx| take(paths, window, cx),
-                            );
-                        }),
-                ),
-            );
-        target(zone, what, (multiple, kinds), take)
+            .child(div().pt_2().child(browse));
+        if disabled {
+            zone
+        } else {
+            target(zone, what, (multiple, kinds), take)
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use super::{PICTURES, dropped, file_name, taken};
-
-    #[test]
-    fn a_root_shows_its_whole_path() {
-        assert_eq!(file_name(std::path::Path::new("/")), "/");
-        assert_eq!(file_name(std::path::Path::new("/notes/plan.md")), "plan.md");
-    }
-
-    #[test]
-    fn drops_take_files_and_refuse_folders_extras_and_nothing() {
-        let dir = std::env::temp_dir().join(format!("ely-drop-{}", std::process::id()));
-        fs::create_dir_all(dir.join("folder")).unwrap();
-        let (one, two) = (dir.join("one.txt"), dir.join("two.txt"));
-        fs::write(&one, "1").unwrap();
-        fs::write(&two, "2").unwrap();
-        let both = [one.clone(), two.clone()];
-        assert_eq!(dropped(&both, true), Ok(both.to_vec()));
-        assert_eq!(dropped(&both, false), Err("one file at a time"));
-        assert_eq!(
-            dropped(std::slice::from_ref(&one), false),
-            Ok(vec![one.clone()])
-        );
-        assert_eq!(
-            dropped(&[one, dir.join("folder")], true),
-            Err("files only, not folders")
-        );
-        assert_eq!(dropped(&[], true), Err("nothing was dropped"));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_zone_of_pictures_takes_pictures_in_any_case_and_refuses_the_rest() {
-        let dir = std::env::temp_dir().join(format!("ely-kinds-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let [photo, loud, note] = ["dunes.jpg", "STAIR.PNG", "notes.txt"].map(|name| {
-            let path = dir.join(name);
-            fs::write(&path, "x").unwrap();
-            path
-        });
-        let both = [photo.clone(), loud.clone()];
-        assert_eq!(taken(&both, true, &PICTURES), Ok(both.to_vec()));
-        let mixed = [photo, note.clone()];
-        assert_eq!(taken(&mixed, true, &PICTURES), Err("not a kind this takes"));
-        let lone = std::slice::from_ref(&note);
-        assert_eq!(
-            taken(lone, false, &[]),
-            Ok(lone.to_vec()),
-            "no kinds takes any file"
-        );
-        fs::remove_dir_all(dir).unwrap();
-    }
-}
+#[path = "files_tests.rs"]
+mod tests;

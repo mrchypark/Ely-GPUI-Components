@@ -77,6 +77,10 @@ pub struct ToolRegistry {
     tools: Vec<RegisteredTool>,
     query: SharedString,
     on_access: Option<OnAccess>,
+    disabled: bool,
+    empty_label: SharedString,
+    grouped: bool,
+    empty_when_filtered: bool,
 }
 
 impl ToolRegistry {
@@ -86,6 +90,10 @@ impl ToolRegistry {
             tools: tools.into_iter().collect(),
             query: SharedString::default(),
             on_access: None,
+            disabled: false,
+            empty_label: "No tools match".into(),
+            grouped: true,
+            empty_when_filtered: true,
         }
     }
 
@@ -103,34 +111,72 @@ impl ToolRegistry {
         self.on_access = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn empty_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.empty_label = label.into();
+        self
+    }
+
+    pub fn flat(mut self) -> Self {
+        self.grouped = false;
+        self
+    }
+
+    pub fn empty_when_filtered(mut self, show: bool) -> Self {
+        self.empty_when_filtered = show;
+        self
+    }
 }
 
 impl RenderOnce for ToolRegistry {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let compact = window.viewport_size().width
+            < theme
+                .touch_compact_width()
+                .max((theme.label_width() * 4.).to_pixels(window.rem_size()));
         let colors = theme.colors.clone();
-        let groups = grouped(&self.tools, &found(&self.tools, &self.query));
+        let kept = found(&self.tools, &self.query);
+        let groups = if self.grouped {
+            grouped(&self.tools, &kept)
+        } else {
+            vec![(SharedString::default(), kept)]
+        };
         let empty = groups.is_empty();
+        let show_empty = empty && (self.empty_when_filtered || self.tools.is_empty());
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_4()
             .text_size(theme.text_size(TextSize::Sm))
-            .when(empty, |list| {
-                list.child(div().text_color(colors.fg_subtle).child("No tools match"))
+            .when(show_empty, |list| {
+                list.child(
+                    div()
+                        .text_color(colors.fg_subtle)
+                        .child(self.empty_label.clone()),
+                )
             })
             .children(groups.into_iter().map(|(source, items)| {
                 div()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .pb_1()
-                            .text_size(theme.text_size(TextSize::Xs))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.fg_subtle)
-                            .child(format!("{source} · {}", items.len())),
-                    )
+                    .when(self.grouped, |group| {
+                        group.child(
+                            div()
+                                .pb_1()
+                                .text_size(theme.text_size(TextSize::Xs))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.fg_subtle)
+                                .child(format!("{source} · {}", items.len())),
+                        )
+                    })
                     .children(items.into_iter().map(|ix| {
                         let tool = &self.tools[ix];
                         let access = self.on_access.clone();
@@ -139,10 +185,11 @@ impl RenderOnce for ToolRegistry {
                                 (self.id.clone(), format!("access-{ix}")),
                                 tool.access.key(),
                             )
-                            .size(ControlSize::Sm),
+                            .size(ControlSize::Sm)
+                            .disabled(self.disabled),
                             |control, (_, key, label)| control.segment(*key, *label, None),
                         );
-                        let control = match access {
+                        let control = match access.filter(|_| !self.disabled) {
                             Some(access) => control.on_change(move |key, window, cx| {
                                 let next = ToolAccess::ALL
                                     .iter()
@@ -155,9 +202,11 @@ impl RenderOnce for ToolRegistry {
                             None => control,
                         };
                         div()
+                            .id((self.id.clone(), format!("tool-{ix}")))
                             .flex()
                             .flex_wrap()
                             .items_center()
+                            .when(compact, |row| row.flex_col().items_stretch())
                             .gap_x_3()
                             .gap_y_1()
                             .py_2()
@@ -166,7 +215,8 @@ impl RenderOnce for ToolRegistry {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(theme.label_width())
+                                    .when(compact, |label| label.w_full().min_w_0())
+                                    .when(!compact, |label| label.min_w(theme.label_width()))
                                     .child(
                                         div()
                                             .font_family(theme.mono_family.clone())
@@ -179,7 +229,13 @@ impl RenderOnce for ToolRegistry {
                                             .child(Ellipsis::new(tool.description.clone())),
                                     ),
                             )
-                            .child(div().flex_none().child(control))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .when(compact, |controls| controls.w_full())
+                                    .child(control),
+                            )
                     }))
             }))
     }

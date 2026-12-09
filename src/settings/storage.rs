@@ -1,7 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
 };
 
 use crate::{
@@ -78,12 +79,16 @@ impl RenderOnce for StorageSettings {
                                 .text_size(theme.text_size(TextSize::Sm))
                                 .child(Ellipsis::new(store.name.clone())),
                         )
-                        .child(
+                        .child({
+                            let size = format::file_size(store.bytes, true);
                             div()
+                                .id((self.id.clone(), format!("size-{}", store.key)))
+                                .role(Role::Label)
+                                .aria_label(size.clone())
                                 .text_size(theme.text_size(TextSize::Xs))
                                 .text_color(theme.colors.fg_muted)
-                                .child(format::file_size(store.bytes, true)),
-                        ),
+                                .child(size)
+                        }),
                 )
                 .children(store.clearable.then(|| {
                     ConfirmButton::new(

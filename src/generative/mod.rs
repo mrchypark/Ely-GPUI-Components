@@ -34,7 +34,7 @@ pub use models::{ModelCard, ModelState, ModelStatus};
 pub use playground::PromptPlayground;
 pub use prompt::PromptEnhancer;
 pub use queue::{GenerationQueue, Job, JobState};
-pub use ratio::AspectRatioPicker;
+pub use ratio::{AspectRatioOption, AspectRatioPicker};
 pub use seed::SeedInput;
 pub use style::{StylePreset, StylePresetPicker};
 pub use tuning::{FineTuneJobCard, TunePhase};

@@ -108,6 +108,8 @@ impl RenderOnce for TimelineItem {
         let reach = dot / 2.0 - inset;
         div()
             .flex()
+            .w_full()
+            .min_w_0()
             .gap_3()
             .child(
                 div()
@@ -143,16 +145,30 @@ impl RenderOnce for TimelineItem {
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_start()
                             .gap_3()
                             .min_h(slot)
                             .text_size(theme.text_size(TextSize::Base))
                             .text_color(colors.fg)
-                            .child(div().flex_1().min_w_0().child(self.title))
+                            .child(
+                                div()
+                                    .debug_selector(|| "timeline-title".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .whitespace_normal()
+                                    .child(self.title),
+                            )
                             .when_some(self.time, |head, time| {
                                 head.child(
                                     div()
-                                        .flex_none()
+                                        .debug_selector(|| "timeline-time".into())
+                                        .w_full()
+                                        .max_w_full()
+                                        .whitespace_normal()
                                         .text_size(theme.text_size(TextSize::Sm))
                                         .text_color(colors.fg_subtle)
                                         .child(time),
@@ -163,6 +179,7 @@ impl RenderOnce for TimelineItem {
                         content.child(
                             div()
                                 .mt_1()
+                                .whitespace_normal()
                                 .text_size(theme.text_size(TextSize::Sm))
                                 .text_color(colors.fg_muted)
                                 .children(self.body),
@@ -192,7 +209,7 @@ impl Timeline {
 impl RenderOnce for Timeline {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let last = self.items.len().saturating_sub(1);
-        div().flex().flex_col().children(
+        div().w_full().min_w_0().flex().flex_col().children(
             self.items
                 .into_iter()
                 .enumerate()

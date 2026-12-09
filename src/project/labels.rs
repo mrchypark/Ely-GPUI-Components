@@ -44,6 +44,7 @@ pub struct LabelManager {
     on_recolor: Option<OnRecolor>,
     on_delete: Option<OnValue>,
     on_create: Option<OnValue>,
+    disabled: bool,
 }
 
 impl LabelManager {
@@ -76,6 +77,7 @@ impl LabelManager {
             on_recolor: None,
             on_delete: None,
             on_create: None,
+            disabled: false,
         }
     }
 
@@ -114,6 +116,12 @@ impl LabelManager {
         self.on_create = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps labels visible without allowing changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for LabelManager {
@@ -125,6 +133,10 @@ impl RenderOnce for LabelManager {
         let field = window.use_keyed_state((id.clone(), "new"), cx, |window, cx| {
             TextInput::new(window, cx).placeholder("New label")
         });
+        let disabled = self.disabled;
+        if field.read(cx).is_disabled() != disabled {
+            field.update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
         let refuse = {
             let refused = refused.clone();
             move |at: Option<(SharedString, &'static str)>, cx: &mut App| {
@@ -165,7 +177,11 @@ impl RenderOnce for LabelManager {
                     ColorPalette::new((id.clone(), format!("palette-{key}")), colors)
                         .columns(4)
                         .selected(hue)
+                        .disabled(disabled)
                         .on_change(move |color, window, cx| {
+                            if disabled {
+                                return;
+                            }
                             let hue = chart
                                 .iter()
                                 .position(|each| *each == color)
@@ -177,57 +193,83 @@ impl RenderOnce for LabelManager {
                         })
                 }
             };
-            let (mark, radius) = (color_mark(hue, cx), theme.radius(Radius::Sm));
+            let radius = theme.radius(Radius::Sm);
             let (ring, lit) = (theme.colors.focus, theme.colors.hover);
-            let swatch = Popover::with_opener(
-                (id.clone(), format!("recolor-{key}")),
-                move |toggle| {
-                    div()
-                        .id(swatch_id)
-                        .flex_none()
-                        .p_1()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .tab_index(0)
-                        .focus(move |style| style.border_color(ring))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(lit))
-                        .on_click(move |_, window, cx| toggle(window, cx))
-                        .child(mark)
-                },
-                palette,
-            )
-            .when_some(self.usable_bounds, |overlay, bounds| {
-                overlay.usable_bounds(bounds)
-            });
+            let swatch = if disabled {
+                let selector_key = key.clone();
+                div()
+                    .id(swatch_id)
+                    .debug_selector(move || format!("label-swatch-{selector_key}"))
+                    .flex_none()
+                    .p_1()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .child(color_mark(hue, cx))
+                    .into_any_element()
+            } else {
+                let mark = color_mark(hue, cx);
+                let selector_key = key.clone();
+                Popover::with_opener(
+                    (id.clone(), format!("recolor-{key}")),
+                    move |toggle| {
+                        div()
+                            .id(swatch_id)
+                            .debug_selector(move || format!("label-swatch-{selector_key}"))
+                            .flex_none()
+                            .p_1()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .tab_index(0)
+                            .focus(move |style| style.border_color(ring))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(lit))
+                            .on_click(move |_, window, cx| toggle(window, cx))
+                            .child(mark)
+                    },
+                    palette,
+                )
+                .when_some(self.usable_bounds, |overlay, bounds| {
+                    overlay.usable_bounds(bounds)
+                })
+                .into_any_element()
+            };
             let name = {
                 let (key, labels, refuse) = (key.clone(), labels.clone(), refuse.clone());
                 let on_rename = self.on_rename.clone();
-                InlineEdit::new((id.clone(), format!("name-{key}")), label.name.clone()).on_commit(
-                    move |name, window, cx| match refusal(name, &labels, Some(&key)) {
-                        Some(why) => {
-                            log::info!("label manager: {key} not renamed: {why}");
-                            refuse(Some((key.clone(), why)), cx);
-                        }
-                        None => {
-                            refuse(None, cx);
-                            let name = SharedString::from(name.trim().to_string());
-                            log::info!("label manager: {key} renamed {name}");
-                            if let Some(on_rename) = &on_rename {
-                                on_rename(&key, &name, window, cx);
+                InlineEdit::new((id.clone(), format!("name-{key}")), label.name.clone())
+                    .disabled(disabled)
+                    .on_commit(
+                        move |name, window, cx| match refusal(name, &labels, Some(&key)) {
+                            Some(why) => {
+                                log::info!("label manager: {key} not renamed: {why}");
+                                refuse(Some((key.clone(), why)), cx);
                             }
-                        }
-                    },
-                )
+                            None => {
+                                refuse(None, cx);
+                                let name = SharedString::from(name.trim().to_string());
+                                log::info!("label manager: {key} renamed {name}");
+                                if let Some(on_rename) = &on_rename {
+                                    on_rename(&key, &name, window, cx);
+                                }
+                            }
+                        },
+                    )
             };
             let delete = {
                 let (key, on_delete) = (key.clone(), self.on_delete.clone());
+                let selector_key = key.clone();
                 IconButton::new((id.clone(), format!("delete-{key}")), IconName::X)
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip("Delete label")
+                    .debug_selector(move || format!("label-delete-{selector_key}"))
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| {
+                        if disabled {
+                            return;
+                        }
                         log::info!("label manager: delete {key}");
                         if let Some(on_delete) = &on_delete {
                             on_delete(&key, window, cx);
@@ -254,6 +296,9 @@ impl RenderOnce for LabelManager {
         let create = {
             let (labels, field, on_create) = (labels.clone(), field.clone(), self.on_create);
             move |_: &Enter, window: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 let words = field.read(cx).text().to_string();
                 cx.stop_propagation();
                 if let Some(why) = refusal(&words, &labels, None) {
@@ -285,6 +330,7 @@ impl RenderOnce for LabelManager {
                     .flex_col()
                     .gap_1()
                     .capture_action(create)
+                    .debug_selector(|| "label-create".into())
                     .child(Input::new(&field).prefix(plus))
                     .children(error("+new")),
             )

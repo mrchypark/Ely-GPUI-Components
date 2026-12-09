@@ -19,192 +19,11 @@ use crate::{
 };
 
 type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
-
-/// Opens the system's file dialog to attach files; `on_pick` gets what was chosen.
-#[derive(IntoElement)]
-pub struct AttachmentButton {
-    id: ElementId,
-    on_pick: OnPaths,
-}
-
-impl AttachmentButton {
-    pub fn new(
-        id: impl Into<ElementId>,
-        on_pick: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            on_pick: Rc::new(on_pick),
-        }
-    }
-}
-
-impl RenderOnce for AttachmentButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pick = self.on_pick;
-        let attach_label = i18n::text(cx, "chat.attach", &[]);
-        IconButton::new(self.id, IconName::Paperclip)
-            .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Sm)
-            .tooltip(attach_label.clone())
-            .on_click(move |_, window, cx| {
-                let pick = pick.clone();
-                let options = PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: Some(attach_label.clone()),
-                };
-                choose(
-                    "attachment button".into(),
-                    options,
-                    window,
-                    cx,
-                    move |paths, window, cx| pick(paths, window, cx),
-                );
-            })
-    }
-}
-
-/// Sends a message once there is one, or stops the answer while it streams.
-#[derive(IntoElement)]
-pub struct SendButton {
-    id: ElementId,
-    ready: bool,
-    on_send: Run,
-    on_stop: Option<Run>,
-}
-
-impl SendButton {
-    pub fn new(
-        id: impl Into<ElementId>,
-        ready: bool,
-        on_send: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            ready,
-            on_send: Rc::new(on_send),
-            on_stop: None,
-        }
-    }
-
-    /// While an answer streams: the button stops it.
-    pub fn busy(mut self, on_stop: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_stop = Some(Rc::new(on_stop));
-        self
-    }
-}
-
-impl RenderOnce for SendButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        match self.on_stop {
-            Some(stop) => IconButton::new(self.id, IconName::Square)
-                .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Sm)
-                .tooltip(i18n::text(cx, "chat.stop", &[]))
-                .on_click(move |_, window, cx| {
-                    log::info!("send button: stop");
-                    stop(window, cx)
-                }),
-            None => {
-                let send = self.on_send;
-                IconButton::new(self.id, IconName::ArrowUp)
-                    .variant(ButtonVariant::Primary)
-                    .size(ControlSize::Sm)
-                    .tooltip(i18n::text(cx, "chat.send", &[]))
-                    .disabled(!self.ready)
-                    .on_click(move |_, window, cx| {
-                        log::info!("send button: send");
-                        send(window, cx)
-                    })
-            }
-        }
-    }
-}
-
-/// The keys a composer takes, said quietly: Enter sends, Shift-Enter breaks the line.
-#[derive(IntoElement)]
-pub struct InputHint;
-
-impl RenderOnce for InputHint {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .text_size(theme.text_size(TextSize::Xs))
-            .text_color(theme.colors.fg_subtle)
-            .child(Kbd::new("enter"))
-            .child("to send ·")
-            .child(Kbd::new("shift-enter"))
-            .child("for a new line")
-    }
-}
-
-/// While files hover its parent, a veil over it that says a drop attaches them; it takes the drop. The parent is `relative`.
-#[derive(IntoElement)]
-pub struct DragDropOverlay {
-    on_drop: OnPaths,
-}
-
-impl DragDropOverlay {
-    /// `on_drop` gets the files dropped; a drop with a folder is refused.
-    pub fn new(on_drop: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static) -> Self {
-        Self {
-            on_drop: Rc::new(on_drop),
-        }
-    }
-}
-
-impl RenderOnce for DragDropOverlay {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let colors = theme.colors.clone();
-        let take = self.on_drop;
-        div()
-            .absolute()
-            .inset_0()
-            .invisible()
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
-            .on_drop(
-                move |paths: &ExternalPaths, window, cx| match dropped(paths.paths(), true) {
-                    Ok(paths) => {
-                        log::info!("drag drop overlay: {} files dropped", paths.len());
-                        take(paths, window, cx)
-                    }
-                    Err(reason) => log::info!("drag drop overlay: refused a drop: {reason}"),
-                },
-            )
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.radius(Radius::Xl))
-            .border_1()
-            .border_dashed()
-            .border_color(colors.focus)
-            .bg(colors.surface.opacity(0.94))
-            .text_size(theme.text_size(TextSize::Sm))
-            .text_color(colors.fg_muted)
-            .child(
-                div()
-                    .debug_selector(|| "drag-drop-overlay".into())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Upload)
-                            .size(IconSize::Sm)
-                            .color(colors.fg_muted),
-                    )
-                    .child(i18n::text(cx, "chat.drop_attach", &[])),
-            )
-    }
-}
-
 type OnTyping = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+#[path = "composer_parts.rs"]
+mod parts;
+pub use parts::{AttachmentButton, DragDropOverlay, InputHint, SendButton};
 
 /// The rows a composer offers at `/` or `@`, and what a pick does.
 #[allow(clippy::too_many_arguments)]
@@ -281,6 +100,7 @@ pub struct PromptInput {
     single_line: bool,
     on_typing: Option<OnTyping>,
     on_drop: Option<OnPaths>,
+    disabled: Option<bool>,
 }
 
 impl PromptInput {
@@ -303,6 +123,7 @@ impl PromptInput {
             single_line: false,
             on_typing: None,
             on_drop: None,
+            disabled: None,
         }
     }
 
@@ -388,13 +209,28 @@ impl PromptInput {
         self.on_drop = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the composer visible while preventing edits, picks, drops, send, and stop.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
+    }
 }
 
 impl RenderOnce for PromptInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self
+            .disabled
+            .unwrap_or_else(|| self.field.read(cx).is_disabled());
+        if let Some(disabled) = self.disabled
+            && self.field.read(cx).is_disabled() != disabled
+        {
+            self.field
+                .update(cx, |field, cx| field.set_disabled(disabled, cx));
+        }
         let ready = !self.field.read(cx).text().trim().is_empty();
         let typing_state = window.use_keyed_state((self.id.clone(), "typing"), cx, |_, _| false);
-        if *typing_state.read(cx) != ready {
+        if !disabled && *typing_state.read(cx) != ready {
             typing_state.update(cx, |state, _| *state = ready);
             if let Some(on_typing) = &self.on_typing {
                 on_typing(ready, window, cx);
@@ -408,44 +244,52 @@ impl RenderOnce for PromptInput {
         } else {
             (&self.context.0, self.context.1.clone())
         };
-        let suggestions = offers(
-            (self.id.clone(), "offers").into(),
-            &self.field,
-            &self.commands.0,
-            at_choices,
-            self.commands.1.clone(),
-            on_at,
-            use_mentions,
-            cx,
-        );
+        let suggestions = (!disabled).then(|| {
+            offers(
+                (self.id.clone(), "offers").into(),
+                &self.field,
+                &self.commands.0,
+                at_choices,
+                self.commands.1.clone(),
+                on_at,
+                use_mentions,
+                cx,
+            )
+        });
         let button = SendButton::new((self.id.clone(), "send"), ready, move |window, cx| {
             send(window, cx)
-        });
+        })
+        .disabled(disabled);
         let button = match self.on_stop.clone() {
             Some(stop) => button.busy(move |window, cx| stop(window, cx)),
             None => button,
         };
         let busy = self.on_stop.is_some();
         let text_base = cx.theme().text_size(TextSize::Base);
-        let field_box = suggestions.wrap(
-            div()
-                .capture_action(move |_: &Enter, window, cx| {
-                    cx.stop_propagation();
-                    if ready && !busy {
-                        log::info!("composer: sent with Enter");
-                        enter(window, cx);
-                    }
-                })
-                .text_size(text_base)
-                .child(self.field.clone()),
-            window,
-            cx,
-        );
+        let field_box = div().text_size(text_base).child(self.field.clone());
+        let field_box = if disabled {
+            field_box
+        } else {
+            field_box.capture_action(move |_: &Enter, window, cx| {
+                cx.stop_propagation();
+                if ready && !busy {
+                    log::info!("composer: sent with Enter");
+                    enter(window, cx);
+                }
+            })
+        };
+        let field_box = match suggestions {
+            Some(suggestions) => suggestions.wrap(field_box, window, cx).into_any_element(),
+            None => field_box.into_any_element(),
+        };
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let body = div()
             .id(self.id.clone())
             .relative()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_2()
@@ -465,9 +309,9 @@ impl RenderOnce for PromptInput {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .children(self.tools)
+                    .child(div().flex_none().children(self.tools))
                     .child(div().flex_1().min_w_0().child(field_box))
-                    .child(button),
+                    .child(div().flex_none().child(button)),
             )
         } else {
             body.child(field_box).child(
@@ -475,13 +319,14 @@ impl RenderOnce for PromptInput {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(self.tools)
+                    .child(div().flex_none().children(self.tools))
                     .child(div().flex_1())
-                    .child(button),
+                    .child(div().flex_none().child(button)),
             )
         };
-        body.when_some(self.on_drop, |body, take| {
-            body.child(DragDropOverlay { on_drop: take })
-        })
+        body.when_some(
+            (!disabled).then_some(self.on_drop).flatten(),
+            |body, take| body.child(DragDropOverlay { on_drop: take }),
+        )
     }
 }

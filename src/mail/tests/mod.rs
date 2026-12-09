@@ -120,6 +120,37 @@ fn an_arrow_or_enter_opens_a_box(cx: &mut TestAppContext) {
     assert_eq!(heard(&host, cx), ["open starred", "open atrium"]);
 }
 
+#[gpui::test]
+fn disabled_mailboxes_keep_rows_visible_without_selection_or_focus(cx: &mut TestAppContext) {
+    let (host, cx) = mailing(
+        |owner| {
+            MailboxList::new("boxes")
+                .disabled(true)
+                .section(
+                    "Mailboxes",
+                    [
+                        Mailbox::new("inbox", "Inbox", IconName::Inbox),
+                        Mailbox::new("archive", "Archive", IconName::Archive),
+                    ],
+                )
+                .on_open(move |key, _, cx| note(&owner, format!("open {key}"), cx))
+                .into_any_element()
+        },
+        cx,
+    );
+    assert!(
+        cx.debug_bounds("list-item-Inbox").is_some(),
+        "rows remain readable"
+    );
+    tab_to(1, cx);
+    press("enter", cx);
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert!(
+        heard(&host, cx).is_empty(),
+        "disabled mailbox does not open"
+    );
+}
+
 #[test]
 #[should_panic(expected = "mailbox inbox twice")]
 fn a_box_is_listed_once() {
@@ -200,6 +231,39 @@ fn space_on_a_star_stars_and_leaves_the_selection(cx: &mut TestAppContext) {
     tab_to(2, cx);
     press("enter", cx);
     assert_eq!(heard(&host, cx), ["star m1 true", "star m1 true"]);
+}
+
+#[gpui::test]
+fn disabled_mail_list_keeps_rows_and_stars_inert(cx: &mut TestAppContext) {
+    let (host, cx) = mailing(
+        |owner| {
+            let (select, star) = (owner.clone(), owner);
+            MailList::new(
+                "mails",
+                [
+                    Mail::new("m1", "Ana", "One", at(40)),
+                    Mail::new("m2", "Ben", "Two", at(20)).starred(true),
+                ],
+            )
+            .disabled(true)
+            .on_select(move |keys, _, cx| note(&select, format!("select {}", keys.len()), cx))
+            .on_star(move |key, on, _, cx| note(&star, format!("star {key} {on}"), cx))
+            .into_any_element()
+        },
+        cx,
+    );
+    let star = cx
+        .debug_bounds("star m2")
+        .expect("disabled star remains visible");
+    cx.simulate_click(star.center(), Modifiers::none());
+    settle(cx);
+    tab_to(1, cx);
+    press("space", cx);
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert!(
+        heard(&host, cx).is_empty(),
+        "disabled rows and stars stay inert"
+    );
 }
 
 #[gpui::test]

@@ -79,10 +79,13 @@ fn in_quotes(text: &str) -> bool {
 pub struct TagInput {
     id: ElementId,
     tags: Vec<SharedString>,
+    label: SharedString,
     placeholder: SharedString,
     check: Option<fn(&str) -> bool>,
     suggestions: Vec<Choice>,
     on_change: Option<OnChange>,
+    disabled: bool,
+    rtl: bool,
 }
 
 impl TagInput {
@@ -93,11 +96,20 @@ impl TagInput {
         Self {
             id: id.into(),
             tags: tags.into_iter().map(Into::into).collect(),
+            label: SharedString::default(),
             placeholder: "Add a tag".into(),
             check: None,
             suggestions: Vec::new(),
             on_change: None,
+            disabled: false,
+            rtl: false,
         }
+    }
+
+    /// Names the input for assistive technology; the placeholder is the fallback name.
+    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+        self.label = text.into();
+        self
     }
 
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
@@ -117,6 +129,17 @@ impl TagInput {
         self
     }
 
+    /// Keeps the tags visible without permitting additions, removals, or suggestion picks.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
     pub fn on_change(
         mut self,
         handler: impl Fn(Vec<SharedString>, &mut Window, &mut App) + 'static,
@@ -128,10 +151,16 @@ impl TagInput {
 
 impl RenderOnce for TagInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rtl = self.rtl;
         let placeholder = self.placeholder.clone();
+        let label = self.label.clone();
         let state =
             window.use_keyed_state(self.id.clone(), cx, |window, cx: &mut Context<Tags>| {
-                let input = cx.new(|cx| TextInput::new(window, cx).placeholder(placeholder));
+                let input = cx.new(|cx| {
+                    TextInput::new(window, cx)
+                        .label(label)
+                        .placeholder(placeholder)
+                });
                 let events = cx.subscribe_in(&input, window, |tags, input, event, window, cx| {
                     if *event == InputEvent::Changed {
                         tags.dismissed = false;
@@ -156,6 +185,7 @@ impl RenderOnce for TagInput {
             tags.on_change = self.on_change.clone();
         });
         let input = state.read(cx).input.clone();
+        input.update(cx, |input, cx| input.set_disabled(self.disabled, cx));
         let focused = input.read(cx).focus().is_focused(window);
         let focus = input.read(cx).focus().clone();
         let picker =
@@ -178,7 +208,11 @@ impl RenderOnce for TagInput {
         let reveal = Picker::reveal(&picker, open, highlighted, cx);
         let pick: Pick = {
             let (rows, state) = (rows.clone(), state.clone());
+            let disabled = self.disabled;
             Rc::new(move |ix, window, cx| {
+                if disabled {
+                    return;
+                }
                 let value = rows[ix].value.to_string();
                 log::info!("tag input: suggestion {value}");
                 state.update(cx, |tags, cx| tags.add(value, window, cx));
@@ -199,18 +233,22 @@ impl RenderOnce for TagInput {
                 .find(|row| row.value == *tag)
                 .map_or(tag.clone(), |row| row.label.clone());
             Tag::new((owner.clone(), format!("tag-{ix}")), shown)
+                .rtl(rtl)
                 .when(failed, |tag| tag.tone(Tone::Danger))
-                .on_remove(move |window, cx| {
-                    let mut next = tags.clone();
-                    next.remove(ix);
-                    log::info!("tag input: removed one, {} left", next.len());
-                    if let Some(on_change) = &on_change {
-                        on_change(next, window, cx);
-                    }
+                .when(!self.disabled, move |tag| {
+                    tag.on_remove(move |window, cx| {
+                        let mut next = tags.clone();
+                        next.remove(ix);
+                        log::info!("tag input: removed one, {} left", next.len());
+                        if let Some(on_change) = &on_change {
+                            on_change(next, window, cx);
+                        }
+                    })
                 })
         });
         let (tags, on_change, empty_check) =
             (self.tags.clone(), self.on_change.clone(), input.clone());
+        let disabled = self.disabled;
         let popup = open.then(|| {
             Popup {
                 id: (self.id.clone(), "suggestions").into(),
@@ -232,8 +270,12 @@ impl RenderOnce for TagInput {
             .id(self.id)
             .debug_selector(move || format!("tag-input {field}"))
             .relative()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_wrap()
+            .when(rtl, |field| field.flex_row_reverse().text_right())
             .items_center()
             .gap_1()
             .min_h(theme.control_height(ControlSize::Md))
@@ -249,29 +291,31 @@ impl RenderOnce for TagInput {
             .bg(colors.surface)
             .text_size(theme.text_size(TextSize::Base))
             .text_color(colors.fg)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx)
+            .when(!self.disabled, |field| {
+                field.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.focus(&focus, cx)
+                })
             })
             .capture_action(move |_: &Up, _, cx| {
-                if open {
+                if !disabled && open {
                     cx.stop_propagation();
                     Picker::show(&up, true, step(&up_rows, highlighted, -1), cx);
                 }
             })
             .capture_action(move |_: &Down, _, cx| {
-                if open {
+                if !disabled && open {
                     cx.stop_propagation();
                     Picker::show(&down, true, step(&down_rows, highlighted, 1), cx);
                 }
             })
             .capture_action(move |_: &Enter, window, cx| {
-                if open {
+                if !disabled && open {
                     cx.stop_propagation();
                     enter(highlighted, window, cx);
                 }
             })
             .on_key_down(move |event, _, cx| {
-                if open && event.keystroke.key == "escape" {
+                if !disabled && open && event.keystroke.key == "escape" {
                     cx.stop_propagation();
                     escape.update(cx, |tags, cx| {
                         tags.dismissed = true;
@@ -280,6 +324,9 @@ impl RenderOnce for TagInput {
                 }
             })
             .capture_action(move |_: &Backspace, window, cx| {
+                if disabled {
+                    return;
+                }
                 if !empty_check.read(cx).is_empty() || tags.is_empty() {
                     return;
                 }
@@ -295,19 +342,23 @@ impl RenderOnce for TagInput {
             .child(
                 div()
                     .flex_1()
-                    .min_w(theme.pane_min() / 2.0)
+                    .min_w_0()
+                    .max_w_full()
+                    .w_full()
                     .px_1()
                     .child(input),
             )
             .when(theme.touch_mode, |field| {
-                field.child(
-                    Button::new((add_id, "add"), "Add")
-                        .size(ControlSize::Sm)
-                        .debug_selector(|| "tag-input-add".into())
-                        .on_click(move |_, window, cx| {
-                            add_state.update(cx, |tags, cx| tags.take(window, cx));
-                        }),
-                )
+                field.when(!self.disabled, |field| {
+                    field.child(
+                        Button::new((add_id, "add"), "Add")
+                            .size(ControlSize::Sm)
+                            .debug_selector(|| "tag-input-add".into())
+                            .on_click(move |_, window, cx| {
+                                add_state.update(cx, |tags, cx| tags.take(window, cx));
+                            }),
+                    )
+                })
             })
             .child(measure_anchor(picker))
             .children(popup)

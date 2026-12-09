@@ -83,7 +83,9 @@ impl RenderOnce for RangeSlider {
             values: vec![low, high],
             range: self.range,
             vertical: self.vertical,
+            rtl: false,
             disabled: self.disabled,
+            aria_label: None,
             commit,
         }
         .render(window, cx)

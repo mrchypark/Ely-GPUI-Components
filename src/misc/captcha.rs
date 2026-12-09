@@ -38,6 +38,7 @@ pub struct Captcha {
     state: CaptchaState,
     on_answer: OnAnswer,
     on_refresh: Option<OnRefresh>,
+    disabled: bool,
 }
 
 impl Captcha {
@@ -55,6 +56,7 @@ impl Captcha {
             state: CaptchaState::default(),
             on_answer: Rc::new(on_answer),
             on_refresh: None,
+            disabled: false,
         }
     }
 
@@ -68,6 +70,12 @@ impl Captcha {
         self.on_refresh = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the prompt visible while rejecting answer and refresh changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Captcha {
@@ -78,19 +86,29 @@ impl RenderOnce for Captcha {
             TextInput::new(window, cx).placeholder("Type the characters")
         });
         let passed = self.state == CaptchaState::Passed;
-        if field.read(cx).is_disabled() != passed {
-            field.update(cx, |field, cx| field.set_disabled(passed, cx));
+        let disabled = self.disabled;
+        let field_disabled = passed || disabled;
+        if field.read(cx).is_disabled() != field_disabled {
+            field.update(cx, |field, cx| field.set_disabled(field_disabled, cx));
         }
-        let verify = tab_stop((id.clone(), "verify").into(), !passed, window, cx);
-        if passed && field.read(cx).focus().is_focused(window) {
+        let verify = tab_stop(
+            (id.clone(), "verify").into(),
+            !passed && !disabled,
+            window,
+            cx,
+        );
+        let field_focused = field.read(cx).focus().is_focused(window);
+        if passed && field_focused && !disabled {
             log::info!("captcha: passed; focus goes to the mark");
             window.focus(&verify, cx);
+        } else if disabled && (field_focused || verify.is_focused(window)) {
+            window.blur(cx);
         }
         let checking = self.state == CaptchaState::Checking;
         let answer = {
             let field = field.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                if checking {
+                if checking || disabled {
                     return;
                 }
                 let text = SharedString::from(field.read(cx).text().trim().to_string());
@@ -136,16 +154,20 @@ impl RenderOnce for Captcha {
             false => {
                 let answer = answer.clone();
                 Button::new((id.clone(), "verify-button"), "Verify")
+                    .debug_selector(|| "captcha-verify".into())
                     .variant(ButtonVariant::Primary)
                     .focus_handle(&verify)
                     .loading(checking)
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| answer(window, cx))
                     .into_any_element()
             }
         };
         let refresh = self.on_refresh.map(|on_refresh| {
             IconButton::new((id.clone(), "refresh"), IconName::RefreshCw)
+                .debug_selector(|| "captcha-refresh".into())
                 .tooltip("New picture")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("captcha: asked for a new picture");
                     on_refresh(window, cx)
@@ -180,9 +202,11 @@ impl RenderOnce for Captcha {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .capture_action(move |_: &Enter, window, cx| {
-                                cx.stop_propagation();
-                                answer(window, cx);
+                            .when(!disabled, |field| {
+                                field.capture_action(move |_: &Enter, window, cx| {
+                                    cx.stop_propagation();
+                                    answer(window, cx);
+                                })
                             })
                             .child(Input::new(&field)),
                     )

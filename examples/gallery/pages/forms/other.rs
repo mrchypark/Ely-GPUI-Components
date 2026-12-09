@@ -35,7 +35,7 @@ pub fn signature(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> 
                 "signature",
                 div().w_full().child(
                     SignaturePad::new("signature", now)
-                        .on_change(move |next, _, cx| set(&strokes, next.to_vec(), cx)),
+                        .on_change(move |next, _, _, cx| set(&strokes, next.to_vec(), cx)),
                 ),
                 true,
             ),
@@ -190,7 +190,7 @@ pub fn font(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         div().w(width).child(
             FontPicker::new("font-picker", &search)
                 .selected(now)
-                .on_change(move |next, _, cx| set(&family, next.clone(), cx)),
+                .on_change(move |next, _, _, cx| set(&family, next.clone(), cx)),
         ),
     ))
 }
@@ -215,7 +215,7 @@ pub fn glyphs(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                         "icons",
                         IconPicker::new("icon-picker")
                             .selected(icon_now)
-                            .on_change(move |next, _, cx| set(&icon, next, cx)),
+                            .on_change(move |next, _, _, cx| set(&icon, next, cx)),
                         touch,
                     ),
                     cx,
@@ -229,7 +229,7 @@ pub fn glyphs(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                         "emoji",
                         EmojiPicker::new("emoji-picker")
                             .selected(emoji_now)
-                            .on_change(move |next, _, cx| {
+                            .on_change(move |next, _, _, cx| {
                                 set(&emoji, SharedString::from(next.to_string()), cx)
                             }),
                         touch,
@@ -278,7 +278,7 @@ pub fn regional(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                 div().w(px(260.0)).child(
                     Combobox::languages("language-select", &language)
                         .selected(spoken_now)
-                        .on_change(move |next, _, cx| set(&spoken, next.clone(), cx)),
+                        .on_change(move |next, _, _, cx| set(&spoken, next.clone(), cx)),
                 ),
                 cx,
             ))
@@ -289,7 +289,7 @@ pub fn regional(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                     div().w(px(260.0)).child(
                         Combobox::countries("country-select", &country)
                             .selected(land_now)
-                            .on_change(move |next, _, cx| set(&land, next.clone(), cx)),
+                            .on_change(move |next, _, _, cx| set(&land, next.clone(), cx)),
                     ),
                 ),
                 cx,
@@ -299,7 +299,7 @@ pub fn regional(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                 div().w(px(260.0)).child(
                     Combobox::currencies("currency-select", &currency)
                         .selected(money_now.clone())
-                        .on_change(move |next, _, cx| set(&money, next.clone(), cx)),
+                        .on_change(move |next, _, _, cx| set(&money, next.clone(), cx)),
                 ),
                 cx,
             )),
@@ -309,7 +309,7 @@ pub fn regional(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         div().w(px(260.0)).child(
             NumberInput::new("regional-amount", amount_now)
                 .currency(&money_now)
-                .on_change(move |next, _, cx| set(&amount, next, cx)),
+                .on_change(move |next, _, _, cx| set(&amount, next, cx)),
         ),
         cx,
     ))

@@ -341,7 +341,7 @@ impl RenderOnce for NumberInput {
             input.update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         }
         if reseed {
-            input.update(cx, |input, cx| input.set_text(shown, cx));
+            input.update(cx, |input, cx| input.set_text(shown.clone(), cx));
         }
         let now = state.read(cx).current(cx);
         let nudge = |by: f64| {
@@ -431,6 +431,7 @@ impl RenderOnce for NumberInput {
         let ranged = min > f64::MIN && max < f64::MAX;
         let field = Input::new(&input)
             .size(self.size)
+            .least(shown.clone())
             .when_some(widest.filter(|_| ranged), Input::least)
             .prefix(
                 div()
@@ -452,7 +453,11 @@ impl RenderOnce for NumberInput {
             );
         div()
             .debug_selector(|| "number-root".into())
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .children(label)
@@ -460,7 +465,8 @@ impl RenderOnce for NumberInput {
                 div()
                     .id(self.id)
                     .flex_1()
-                    .min_w_0()
+                    .min_w(theme.control_height(ControlSize::Md) * 3.0)
+                    .max_w_full()
                     .capture_action(move |_: &Up, window, cx| {
                         cx.stop_propagation();
                         if !disabled {

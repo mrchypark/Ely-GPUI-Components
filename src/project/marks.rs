@@ -116,6 +116,7 @@ pub struct StatusSelect {
     status: Status,
     size: ControlSize,
     on_change: Option<OnStatus>,
+    disabled: bool,
 }
 
 impl StatusSelect {
@@ -125,6 +126,7 @@ impl StatusSelect {
             status,
             size: ControlSize::default(),
             on_change: None,
+            disabled: false,
         }
     }
 
@@ -137,6 +139,11 @@ impl StatusSelect {
         self.on_change = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for StatusSelect {
@@ -147,6 +154,7 @@ impl RenderOnce for StatusSelect {
         Select::new(self.id, choices)
             .selected(self.status.key())
             .size(self.size)
+            .disabled(self.disabled)
             .on_change(move |key: &SharedString, window, cx| {
                 let status = Status::of_key(key);
                 log::info!("status select {id:?}: {}", status.words());
@@ -165,6 +173,7 @@ pub struct AssigneePicker {
     assignee: Option<SharedString>,
     size: ControlSize,
     on_change: Option<OnAssignee>,
+    disabled: bool,
 }
 
 impl AssigneePicker {
@@ -180,6 +189,7 @@ impl AssigneePicker {
             assignee: None,
             size: ControlSize::default(),
             on_change: None,
+            disabled: false,
         }
     }
 
@@ -200,6 +210,11 @@ impl AssigneePicker {
         handler: impl Fn(Option<&Person>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -225,6 +240,7 @@ impl RenderOnce for AssigneePicker {
         Select::new(self.id, choices)
             .selected(self.assignee.unwrap_or_default())
             .size(self.size)
+            .disabled(self.disabled)
             .on_change(move |key: &SharedString, window, cx| {
                 let person = people.iter().find(|person| person.key == *key);
                 log::info!(

@@ -92,8 +92,9 @@ impl RenderOnce for TreeSelect {
             .as_ref()
             .and_then(|key| rows.iter().find(|row| row.value == *key))
             .cloned();
+        let trigger = field_button(self.id.clone(), &focus, ControlSize::Md, false, window, cx);
         let colors = &cx.theme().colors;
-        let trigger = field_button(self.id.clone(), &focus, ControlSize::Md, false, window, cx)
+        let trigger = trigger
             .when_some(shown.as_ref().and_then(|row| row.icon), |trigger, icon| {
                 trigger.child(Icon::new(icon).size(IconSize::Sm).color(colors.fg_muted))
             })
@@ -114,6 +115,7 @@ impl RenderOnce for TreeSelect {
             rows,
             selected: self.selected.as_ref(),
             focused: focus.is_focused(window),
+            rtl: false,
         };
         listing(
             list,

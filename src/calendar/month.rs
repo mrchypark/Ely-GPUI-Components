@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, StatefulInteractiveElement, Styled, Window, div, prelude::*,
-    relative, rems,
+    ParentElement, Pixels, RenderOnce, Role, StatefulInteractiveElement, Styled, Window, div,
+    prelude::*, relative, rems,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
@@ -14,7 +14,7 @@ use super::{
     weeks::{Bar, bars, day_rows, singles, weeks},
 };
 use crate::{
-    forms::OnValue,
+    forms::{A11yDisabled, OnValue},
     layout::seeded::use_seeded,
     primitives::{FocusRing, tab_stop},
     theme::{ActiveTheme, Radius, TextSize},
@@ -34,6 +34,7 @@ pub struct CalendarMonthView {
     on_day: Option<OnDay>,
     on_event: Option<OnValue>,
     on_month: Option<OnDay>,
+    disabled: bool,
 }
 
 impl CalendarMonthView {
@@ -51,6 +52,7 @@ impl CalendarMonthView {
             on_day: None,
             on_event: None,
             on_month: None,
+            disabled: false,
         }
     }
 
@@ -86,6 +88,12 @@ impl CalendarMonthView {
         self.on_month = Some(Rc::new(handler));
         self
     }
+
+    /// Shows the month without allowing navigation or event changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 /// What a week row draws with: the view's id and zone, its events, today, the cursor, and what presses do.
@@ -99,6 +107,7 @@ struct Row<'a> {
     pick: OnDay,
     open: OnDay,
     on_event: Option<OnValue>,
+    disabled: bool,
 }
 
 /// Sizes of a month's rows in pixels: a chip, the gap between rows, and the cell's inset.
@@ -122,7 +131,9 @@ impl Metrics {
 
 impl Row<'_> {
     fn chip(&self, id: String, event: &Event) -> EventChip {
-        let chip = EventChip::new((self.id.clone(), id), event.clone()).zone(self.zone.clone());
+        let chip = EventChip::new((self.id.clone(), id), event.clone())
+            .zone(self.zone.clone())
+            .disabled(self.disabled);
         match self.on_event.clone() {
             Some(on_event) => {
                 let key = event.key.clone();
@@ -174,7 +185,8 @@ impl Row<'_> {
         let (pick, open) = (self.pick.clone(), self.open.clone());
         let more = (more > 0).then(|| {
             let open = self.open.clone();
-            div()
+            let label = format!("{more} more");
+            let control = div()
                 .id((self.id.clone(), format!("more-{day}")))
                 .debug_selector(move || format!("more {day}"))
                 .h(sizes.chip)
@@ -184,15 +196,22 @@ impl Row<'_> {
                 .rounded(theme.radius(Radius::Sm))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .focus_ring(cx)
-                .tab_index(0)
                 .text_size(theme.text_size(TextSize::Xs))
                 .text_color(colors.fg_muted)
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.hover))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, window, cx| open(day, window, cx))
-                .child(div().min_w_0().child(Ellipsis::new(format!("{more} more"))))
+                .when(!self.disabled, |more| {
+                    more.focus_ring(cx)
+                        .tab_index(0)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.hover))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, window, cx| open(day, window, cx))
+                })
+                .child(div().min_w_0().child(Ellipsis::new(label.clone())));
+            if self.disabled {
+                A11yDisabled::new(control.role(Role::Button).aria_label(label)).into_any_element()
+            } else {
+                control.into_any_element()
+            }
         });
         div()
             .id((self.id.clone(), format!("day-{day}")))
@@ -210,12 +229,14 @@ impl Row<'_> {
             .border_r_1()
             .border_b_1()
             .border_color(colors.border)
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                if event.click_count == 2 {
-                    open(day, window, cx);
-                } else {
-                    pick(day, window, cx);
-                }
+            .when(!self.disabled, |cell| {
+                cell.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    if event.click_count == 2 {
+                        open(day, window, cx);
+                    } else {
+                        pick(day, window, cx);
+                    }
+                })
             })
             .when(self.cursor == Some(day), |cell| {
                 cell.child(
@@ -311,11 +332,24 @@ impl RenderOnce for CalendarMonthView {
         if cursor.read(cx).first_of_month() != shown {
             cursor.update(cx, |cursor, _| *cursor = start);
         }
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let focus = tab_stop(
+            (self.id.clone(), "focus").into(),
+            !self.disabled,
+            window,
+            cx,
+        );
         let at = *cursor.read(cx);
         let turn: OnDay = {
-            let (id, month, on_month) = (self.id.clone(), month.clone(), self.on_month.clone());
+            let (id, month, on_month, disabled) = (
+                self.id.clone(),
+                month.clone(),
+                self.on_month.clone(),
+                self.disabled,
+            );
             Rc::new(move |day, window, cx| {
+                if disabled {
+                    return;
+                }
                 let first = day.first_of_month();
                 if month.read(cx).value == first {
                     return;
@@ -331,8 +365,11 @@ impl RenderOnce for CalendarMonthView {
             })
         };
         let pick: OnDay = {
-            let cursor = cursor.clone();
+            let (cursor, disabled) = (cursor.clone(), self.disabled);
             Rc::new(move |day, window, cx| {
+                if disabled {
+                    return;
+                }
                 cursor.update(cx, |cursor, cx| {
                     *cursor = day;
                     cx.notify();
@@ -341,8 +378,11 @@ impl RenderOnce for CalendarMonthView {
             })
         };
         let open: OnDay = {
-            let (id, on_day) = (self.id.clone(), self.on_day.clone());
+            let (id, on_day, disabled) = (self.id.clone(), self.on_day.clone(), self.disabled);
             Rc::new(move |day, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("calendar month view {id:?}: open {day}");
                 if let Some(on_day) = &on_day {
                     on_day(day, window, cx);
@@ -406,6 +446,7 @@ impl RenderOnce for CalendarMonthView {
             pick,
             open,
             on_event: self.on_event.clone(),
+            disabled: self.disabled,
         };
         let weekdays = div().flex().children(WEEKDAYS.map(|name| {
             div()
@@ -431,6 +472,7 @@ impl RenderOnce for CalendarMonthView {
                 title,
                 "Previous month",
                 "Next month",
+                self.disabled,
                 step,
                 cx,
             ))

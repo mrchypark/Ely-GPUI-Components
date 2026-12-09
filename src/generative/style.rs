@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, transparent_black,
+    App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    transparent_black,
 };
 
 use crate::{
     documents::source,
-    forms::OnValue,
+    forms::{A11yDisabled, OnValue},
     primitives::{Icon, IconName, Image, tab_stop},
     theme::{ActiveTheme, IconSize, Radius, TextSize},
     typography::Ellipsis,
@@ -27,7 +28,10 @@ pub struct StylePresetPicker {
     id: ElementId,
     presets: Vec<StylePreset>,
     selected: SharedString,
+    disabled: bool,
+    disabled_indices: Vec<usize>,
     on_select: Option<OnValue>,
+    rtl: bool,
 }
 
 impl StylePresetPicker {
@@ -46,7 +50,10 @@ impl StylePresetPicker {
             id: id.into(),
             presets,
             selected,
+            disabled: false,
+            disabled_indices: Vec::new(),
             on_select: None,
+            rtl: false,
         }
     }
 
@@ -57,17 +64,47 @@ impl StylePresetPicker {
         self.on_select = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Keeps selected styles visible while preventing only caller-disabled tile positions.
+    pub fn disabled_indices(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.disabled_indices = indices.into_iter().collect();
+        self
+    }
+
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
 }
 
 impl RenderOnce for StylePresetPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
+        let rtl = self.rtl;
         let tiles: Vec<_> = self
             .presets
             .into_iter()
-            .map(|preset| {
-                let id: ElementId = (self.id.clone(), format!("preset-{}", preset.key)).into();
-                let focus = tab_stop((id.clone(), "focus").into(), true, window, cx);
-                (id, focus.is_focused(window), focus, preset)
+            .enumerate()
+            .map(|(index, preset)| {
+                let disabled = disabled || self.disabled_indices.contains(&index);
+                let id: ElementId =
+                    (self.id.clone(), format!("preset-{index}-{}", preset.key)).into();
+                let focus = tab_stop((id.clone(), "focus").into(), !disabled, window, cx);
+                if disabled && focus.is_focused(window) {
+                    window.blur(cx);
+                }
+                (
+                    id,
+                    !disabled && focus.is_focused(window),
+                    focus,
+                    preset,
+                    disabled,
+                )
             })
             .collect();
         let theme = cx.theme();
@@ -76,71 +113,91 @@ impl RenderOnce for StylePresetPicker {
         div()
             .flex()
             .flex_wrap()
+            .when(rtl, |picker| picker.flex_row_reverse().text_right())
             .gap_3()
-            .children(tiles.into_iter().map(|(id, focused, focus, preset)| {
-                let chosen = preset.key == self.selected;
-                let ring = if focused {
-                    colors.focus
-                } else if chosen {
-                    colors.accent
-                } else {
-                    transparent_black()
-                };
-                let (key, pick) = (preset.key.clone(), self.on_select.clone());
-                let inner = theme.radius(Radius::Md);
-                let picture = match &preset.picture {
-                    Some(path) => Image::new((id.clone(), "picture"), source(path))
-                        .size_full()
-                        .rounded(inner)
-                        .into_any_element(),
-                    None => div()
-                        .size_full()
-                        .rounded(inner)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(colors.sunken)
-                        .child(
-                            Icon::new(IconName::Ban)
-                                .size(IconSize::Md)
-                                .color(colors.fg_subtle),
-                        )
-                        .into_any_element(),
-                };
-                div()
-                    .id(id)
-                    .track_focus(&focus)
-                    .w(side)
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, window, cx| {
-                        if chosen {
-                            return;
+            .children(
+                tiles
+                    .into_iter()
+                    .map(|(id, focused, focus, preset, disabled)| {
+                        let chosen = preset.key == self.selected;
+                        let ring = if focused {
+                            colors.focus
+                        } else if chosen {
+                            colors.accent
+                        } else {
+                            transparent_black()
+                        };
+                        let (key, pick) = (preset.key.clone(), self.on_select.clone());
+                        let inner = theme.radius(Radius::Md);
+                        let picture = match &preset.picture {
+                            Some(path) => Image::new((id.clone(), "picture"), source(path))
+                                .size_full()
+                                .rounded(inner)
+                                .into_any_element(),
+                            None => div()
+                                .size_full()
+                                .rounded(inner)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(colors.sunken)
+                                .child(
+                                    Icon::new(IconName::Image)
+                                        .size(IconSize::Md)
+                                        .color(colors.fg_subtle),
+                                )
+                                .into_any_element(),
+                        };
+                        let tile = div()
+                            .id(id)
+                            .debug_selector(|| format!("generative-style-{key}"))
+                            .role(Role::RadioButton)
+                            .aria_toggled(chosen.into())
+                            .aria_label(preset.name.clone())
+                            .when(!disabled, |tile| tile.track_focus(&focus))
+                            .w(side)
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .when(!disabled, |tile| tile.cursor_pointer())
+                            .when(!disabled, |tile| {
+                                tile.on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.prevent_default()
+                                })
+                            })
+                            .when(!disabled, |tile| {
+                                tile.on_click(move |_, window, cx| {
+                                    if disabled || chosen {
+                                        return;
+                                    }
+                                    log::info!("style preset: {key}");
+                                    if let Some(pick) = &pick {
+                                        pick(&key, window, cx);
+                                    }
+                                })
+                            })
+                            .child(
+                                div()
+                                    .size(side)
+                                    .p_0p5()
+                                    .rounded(theme.radius(Radius::Lg))
+                                    .border_1()
+                                    .border_color(ring)
+                                    .child(picture),
+                            )
+                            .child(
+                                div()
+                                    .px_0p5()
+                                    .text_size(theme.text_size(TextSize::Xs))
+                                    .text_color(if chosen { colors.fg } else { colors.fg_muted })
+                                    .child(Ellipsis::new(preset.name)),
+                            );
+                        if disabled {
+                            A11yDisabled::new(tile).into_any_element()
+                        } else {
+                            tile.into_any_element()
                         }
-                        log::info!("style preset: {key}");
-                        if let Some(pick) = &pick {
-                            pick(&key, window, cx);
-                        }
-                    })
-                    .child(
-                        div()
-                            .size(side)
-                            .p_0p5()
-                            .rounded(theme.radius(Radius::Lg))
-                            .border_1()
-                            .border_color(ring)
-                            .child(picture),
-                    )
-                    .child(
-                        div()
-                            .px_0p5()
-                            .text_size(theme.text_size(TextSize::Xs))
-                            .text_color(if chosen { colors.fg } else { colors.fg_muted })
-                            .child(Ellipsis::new(preset.name)),
-                    )
-            }))
+                    }),
+            )
     }
 }

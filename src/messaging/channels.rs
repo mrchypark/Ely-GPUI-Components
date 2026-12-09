@@ -183,6 +183,7 @@ pub struct ChannelList {
     sections: Vec<(SharedString, Vec<(SharedString, ChatRow)>)>,
     open: Option<SharedString>,
     on_open: Option<OnValue>,
+    disabled: bool,
 }
 
 impl ChannelList {
@@ -192,6 +193,7 @@ impl ChannelList {
             sections: Vec::new(),
             open: None,
             on_open: None,
+            disabled: false,
         }
     }
 
@@ -233,6 +235,11 @@ impl ChannelList {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -277,6 +284,7 @@ impl RenderOnce for ChannelList {
         div().debug_selector(|| "channel-list".into()).child(
             sections
                 .selected(self.open)
+                .disabled(self.disabled)
                 .on_select(open.clone())
                 .on_activate(open),
         )

@@ -180,6 +180,7 @@ type OnZoom = Rc<dyn Fn(ZoomStep, &mut Window, &mut App)>;
 pub struct ZoomControl {
     id: ElementId,
     owned: Option<(u32, OnZoom)>,
+    disabled: bool,
 }
 
 impl ZoomControl {
@@ -187,6 +188,7 @@ impl ZoomControl {
         Self {
             id: id.into(),
             owned: None,
+            disabled: false,
         }
     }
 
@@ -197,6 +199,11 @@ impl ZoomControl {
         on_zoom: impl Fn(ZoomStep, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.owned = Some((percent, Rc::new(on_zoom)));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -212,7 +219,7 @@ impl RenderOnce for ZoomControl {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         if let Some((percent, on_zoom)) = self.owned {
-            return owned(self.id, percent, on_zoom, cx).into_any_element();
+            return owned(self.id, percent, on_zoom, self.disabled, cx).into_any_element();
         }
         let percent = (window.rem_size() / theme.base_rem() * 100.0).round() as u32;
         let (down, up) = (step(percent, -1), step(percent, 1));
@@ -225,7 +232,7 @@ impl RenderOnce for ZoomControl {
                 IconButton::new("zoom-out", IconName::ZoomOut)
                     .debug_selector(|| "shell-zoom-out".into())
                     .size(ControlSize::Sm)
-                    .disabled(down.is_none())
+                    .disabled(self.disabled || down.is_none())
                     .when_some(down, |button, next| {
                         button.on_click(move |_, window, cx| apply(next, window, cx))
                     }),
@@ -248,9 +255,11 @@ impl RenderOnce for ZoomControl {
                     })
                     .h(theme.control_height(ControlSize::Sm))
                     .rounded_full()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.colors.hover))
-                    .on_click(|_, window, cx| apply(100, window, cx))
+                    .when(!self.disabled, |el| {
+                        el.cursor_pointer()
+                            .hover(|style| style.bg(theme.colors.hover))
+                            .on_click(|_, window, cx| apply(100, window, cx))
+                    })
                     .child(AnimatedNumber::new("zoom-value", percent as f64).size(TextSize::Sm))
                     .child(div().text_size(theme.text_size(TextSize::Sm)).child("%")),
             )
@@ -259,7 +268,7 @@ impl RenderOnce for ZoomControl {
                     .debug_selector(|| "shell-zoom-in".into())
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
-                    .disabled(up.is_none())
+                    .disabled(self.disabled || up.is_none())
                     .when_some(up, |button, next| {
                         button.on_click(move |_, window, cx| apply(next, window, cx))
                     }),
@@ -269,7 +278,13 @@ impl RenderOnce for ZoomControl {
 }
 
 /// The owner's zoom: its percent, its steps.
-fn owned(id: ElementId, percent: u32, on_zoom: OnZoom, cx: &App) -> impl IntoElement {
+fn owned(
+    id: ElementId,
+    percent: u32,
+    on_zoom: OnZoom,
+    disabled: bool,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     let press = |step: ZoomStep| {
         let on_zoom = on_zoom.clone();
@@ -284,6 +299,7 @@ fn owned(id: ElementId, percent: u32, on_zoom: OnZoom, cx: &App) -> impl IntoEle
         .child(
             IconButton::new("zoom-out", IconName::ZoomOut)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_click(press(ZoomStep::Out)),
         )
         .child(
@@ -295,15 +311,18 @@ fn owned(id: ElementId, percent: u32, on_zoom: OnZoom, cx: &App) -> impl IntoEle
                 .min_w(theme.control_height(ControlSize::Lg) * 1.5)
                 .h(theme.control_height(ControlSize::Sm))
                 .rounded_full()
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.colors.hover))
-                .on_click(press(ZoomStep::Reset))
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .hover(|style| style.bg(theme.colors.hover))
+                        .on_click(press(ZoomStep::Reset))
+                })
                 .child(AnimatedNumber::new("zoom-value", percent as f64).size(TextSize::Sm))
                 .child(div().text_size(theme.text_size(TextSize::Sm)).child("%")),
         )
         .child(
             IconButton::new("zoom-in", IconName::ZoomIn)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_click(press(ZoomStep::In)),
         )
 }

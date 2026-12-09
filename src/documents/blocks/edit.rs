@@ -7,6 +7,9 @@ use super::{Block, BlockData, BlockEditor, BlockEvent, BlockKind, Snapshot};
 impl BlockEditor {
     /// Splits a prose block at the caret: the text after it moves to a new block of the kind that follows.
     pub(crate) fn split(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -29,15 +32,7 @@ impl BlockEditor {
             field.insert("", cx);
         });
         let key = self.fresh_key();
-        let next = self.build(
-            BlockData {
-                kind: kind.next(),
-                texts: vec![tail],
-            },
-            key,
-            window,
-            cx,
-        );
+        let next = self.build(BlockData::new(kind.next(), [tail]), key, window, cx);
         self.blocks.insert(ix + 1, next);
         self.after_change(cx);
         self.focus_field(key, 0, Some(0), window, cx);
@@ -45,6 +40,9 @@ impl BlockEditor {
 
     /// Backspace at a prose block's start: another kind turns back into text; text joins the prose above, or an empty block goes.
     pub(crate) fn join(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -76,6 +74,9 @@ impl BlockEditor {
     }
 
     pub(crate) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         self.clear_span(window, cx);
         self.settle(true, cx);
         if let Some(previous) = self.history.undo(self.now(cx)) {
@@ -85,6 +86,9 @@ impl BlockEditor {
     }
 
     pub(crate) fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         self.clear_span(window, cx);
         if let Some(next) = self.history.redo(self.now(cx)) {
             log::info!("block editor: redo");
@@ -156,6 +160,8 @@ impl BlockEditor {
                     (
                         block.key,
                         BlockData {
+                            id: block.id.clone(),
+                            label: block.label.clone(),
                             kind: block.kind.clone(),
                             texts,
                         },

@@ -2,14 +2,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
-    forms::{OnFlag, OnValues},
+    forms::{A11yDisabled, OnFlag, OnValues},
     lists::{ListItem, SelectableList},
-    primitives::{FocusRing, Icon, IconName, Tooltip},
+    primitives::{FocusRing, Icon, IconName, Tooltip, tab_stop},
     theme::{ActiveTheme, IconSize, Radius, TextSize},
     typography::format,
 };
@@ -94,6 +94,7 @@ pub struct MailItem {
     id: ElementId,
     mail: Mail,
     zone: Option<TimeZone>,
+    disabled: bool,
     on_star: Option<OnFlag>,
 }
 
@@ -103,6 +104,7 @@ impl MailItem {
             id: id.into(),
             mail,
             zone: None,
+            disabled: false,
             on_star: None,
         }
     }
@@ -113,28 +115,42 @@ impl MailItem {
         self
     }
 
+    /// Keeps the message readable without allowing its star to change.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Gets the star's new state.
     pub fn on_star(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_star = Some(Rc::new(handler));
         self
     }
 
-    fn item(self, cx: &App) -> ListItem {
-        let theme = cx.theme();
-        let colors = &theme.colors;
+    fn item(self, window: &mut Window, cx: &mut App) -> ListItem {
+        let (icon_size, status_dot, radius, text_size) = {
+            let theme = cx.theme();
+            (
+                theme.icon_size(IconSize::Xs),
+                theme.status_dot(),
+                theme.radius(Radius::Sm),
+                theme.text_size(TextSize::Xs),
+            )
+        };
+        let colors = cx.theme().colors.clone();
         let mail = self.mail;
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("mail item"));
         let date = when(mail.at, Timestamp::now(), &zone);
         let dot = div()
-            .size(theme.icon_size(IconSize::Xs))
+            .size(icon_size)
             .flex()
             .items_center()
             .justify_center()
             .child(
                 div()
-                    .size(theme.status_dot())
+                    .size(status_dot)
                     .rounded_full()
                     .when(mail.unread, |dot| dot.bg(colors.accent)),
             );
@@ -149,19 +165,33 @@ impl MailItem {
             Some(set) => {
                 let key = mail.key.clone();
                 let named = key.clone();
-                Some(
-                    div()
-                        .id((self.id.clone(), "star"))
-                        .debug_selector(move || format!("star {named}"))
-                        .p_0p5()
-                        .rounded(theme.radius(Radius::Sm))
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .tab_index(0)
+                let focus = tab_stop(
+                    (self.id.clone(), "star-focus").into(),
+                    !self.disabled,
+                    window,
+                    cx,
+                );
+                if self.disabled && focus.is_focused(window) {
+                    window.blur(cx);
+                }
+                let star = div()
+                    .id((self.id.clone(), "star"))
+                    .debug_selector(move || format!("star {named}"))
+                    .role(Role::Button)
+                    .aria_label(if starred { "Unstar" } else { "Star" })
+                    .p_0p5()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .tooltip(Tooltip::text(if starred { "Unstar" } else { "Star" }))
+                    .child(mark(IconName::Star));
+                let star = if self.disabled {
+                    A11yDisabled::new(star).into_any_element()
+                } else {
+                    star.track_focus(&focus)
                         .focus_ring(cx)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.hover))
-                        .tooltip(Tooltip::text(if starred { "Unstar" } else { "Star" }))
                         .on_mouse_down(MouseButton::Left, |_, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
@@ -178,9 +208,9 @@ impl MailItem {
                             log::info!("mail {key}: star {}", !starred);
                             set(!starred, window, cx)
                         })
-                        .child(mark(IconName::Star))
-                        .into_any_element(),
-                )
+                        .into_any_element()
+                };
+                Some(star)
             }
             None => starred.then(|| mark(IconName::Star).into_any_element()),
         };
@@ -194,7 +224,7 @@ impl MailItem {
             .flex_col()
             .items_end()
             .gap_1()
-            .child(div().text_size(theme.text_size(TextSize::Xs)).child(date))
+            .child(div().text_size(text_size).child(date))
             .child(
                 div()
                     .flex()
@@ -216,8 +246,8 @@ impl MailItem {
 }
 
 impl RenderOnce for MailItem {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.item(cx)
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.item(window, cx)
     }
 }
 
@@ -228,6 +258,7 @@ pub struct MailList {
     mails: Vec<Mail>,
     selected: Vec<SharedString>,
     zone: Option<TimeZone>,
+    disabled: bool,
     on_select: Option<OnValues>,
     on_star: Option<OnStar>,
 }
@@ -244,6 +275,7 @@ impl MailList {
             mails,
             selected: Vec::new(),
             zone: None,
+            disabled: false,
             on_select: None,
             on_star: None,
         }
@@ -258,6 +290,12 @@ impl MailList {
     /// The zone dates read in; the system's otherwise.
     pub fn zone(mut self, zone: TimeZone) -> Self {
         self.zone = Some(zone);
+        self
+    }
+
+    /// Keeps messages visible without allowing selection or starring.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -281,7 +319,7 @@ impl MailList {
 }
 
 impl RenderOnce for MailList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         for key in &self.selected {
             let listed = self.mails.iter().any(|mail| mail.key == *key);
             if !listed {
@@ -307,7 +345,8 @@ impl RenderOnce for MailList {
             |list, mail| {
                 let key = mail.key.clone();
                 let item = MailItem::new((self.id.clone(), format!("mail-{key}")), mail)
-                    .zone(zone.clone());
+                    .zone(zone.clone())
+                    .disabled(self.disabled);
                 let item = match self.on_star.clone() {
                     Some(star) => {
                         let starred = key.clone();
@@ -315,14 +354,15 @@ impl RenderOnce for MailList {
                     }
                     None => item,
                 };
-                list.row(key, item.item(cx))
+                list.row(key, item.item(window, cx))
             },
         );
         let (id, on_select) = (self.id.clone(), self.on_select);
         div()
             .debug_selector(|| "mail-list".into())
             .child(
-                list.selected(self.selected)
+                list.disabled(self.disabled)
+                    .selected(self.selected)
                     .on_change(move |keys, window, cx| {
                         log::info!("mail list {id}: select {keys:?}");
                         if let Some(on_select) = &on_select {

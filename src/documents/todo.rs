@@ -20,6 +20,7 @@ pub struct TodoItem {
     id: ElementId,
     label: SharedString,
     done: bool,
+    disabled: bool,
     on_toggle: Option<OnFlag>,
 }
 
@@ -29,8 +30,15 @@ impl TodoItem {
             id: id.into(),
             label: label.into(),
             done,
+            disabled: false,
             on_toggle: None,
         }
+    }
+
+    /// Keeps the item readable while preventing its checkbox from changing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_toggle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
@@ -42,20 +50,37 @@ impl TodoItem {
 impl RenderOnce for TodoItem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
-        let check = Checkbox::new(self.id, self.done);
+        let disabled = self.disabled;
+        let label = self.label;
+        let selector_label = label.clone();
+        let check = Checkbox::new(self.id, self.done).disabled(disabled);
         let check = match self.on_toggle {
-            Some(on_toggle) => check.on_change(move |done, window, cx| on_toggle(done, window, cx)),
+            Some(on_toggle) => check.on_change(move |done, window, cx| {
+                if !disabled {
+                    on_toggle(done, window, cx);
+                }
+            }),
             None => check,
         };
-        div().flex().items_center().gap_2().child(check).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .when(self.done, |label| {
-                    label.line_through().text_color(colors.fg_subtle)
-                })
-                .child(self.label),
-        )
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(move || format!("todo-box {selector_label}"))
+                    .flex_none()
+                    .child(check),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(self.done, |label| {
+                        label.line_through().text_color(colors.fg_subtle)
+                    })
+                    .child(label),
+            )
     }
 }
 
@@ -67,6 +92,7 @@ pub struct Checklist {
     items: Vec<(SharedString, bool)>,
     on_toggle: Option<OnItem>,
     adding: Option<(SharedString, OnValue)>,
+    disabled: bool,
 }
 
 impl Checklist {
@@ -84,7 +110,14 @@ impl Checklist {
                 .collect(),
             on_toggle: None,
             adding: None,
+            disabled: false,
         }
+    }
+
+    /// Keeps checklist items and its add field readable while preventing edits.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// A field under the items: Enter hands on its words, trimmed, and clears it.
@@ -109,13 +142,22 @@ impl Checklist {
 
 impl RenderOnce for Checklist {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let add = self.adding.map(|(placeholder, on_add)| {
             let field = window.use_keyed_state((self.id.clone(), "add"), cx, |window, cx| {
                 TextInput::new(window, cx).placeholder(placeholder)
             });
+            field.update(cx, |input, cx| {
+                if input.is_disabled() != disabled {
+                    input.set_disabled(disabled, cx);
+                }
+            });
             let (id, typed) = (self.id.clone(), field.clone());
             div()
                 .capture_action(move |_: &Enter, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     let words = typed.read(cx).text().trim().to_string();
                     if words.is_empty() {
                         return;
@@ -160,7 +202,8 @@ impl RenderOnce for Checklist {
                     .enumerate()
                     .map(|(ix, (label, is_done))| {
                         let item =
-                            TodoItem::new((self.id.clone(), format!("item-{ix}")), label, is_done);
+                            TodoItem::new((self.id.clone(), format!("item-{ix}")), label, is_done)
+                                .disabled(self.disabled);
                         match &self.on_toggle {
                             Some(on_toggle) => {
                                 let on_toggle = on_toggle.clone();

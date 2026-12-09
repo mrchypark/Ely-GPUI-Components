@@ -60,6 +60,7 @@ pub struct FileOperationProgress {
     on_pause: Option<Run>,
     on_resume: Option<Run>,
     on_cancel: Option<Run>,
+    disabled: bool,
 }
 
 impl FileOperationProgress {
@@ -88,6 +89,7 @@ impl FileOperationProgress {
             on_pause: None,
             on_resume: None,
             on_cancel: None,
+            disabled: false,
         }
     }
 
@@ -109,6 +111,11 @@ impl FileOperationProgress {
 
     pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_cancel = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -144,6 +151,7 @@ impl RenderOnce for FileOperationProgress {
                 Button::new((self.id.clone(), key), label)
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
+                    .disabled(self.disabled)
                     .on_click(move |_, window, cx| {
                         log::info!("file operation: {key}");
                         run(window, cx)

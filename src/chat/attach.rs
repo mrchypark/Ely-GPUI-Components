@@ -30,7 +30,9 @@ pub struct Attachment {
 pub struct AttachmentChip {
     id: ElementId,
     attachment: Attachment,
+    detail: Option<Option<SharedString>>,
     on_remove: Option<Run>,
+    disabled: bool,
 }
 
 impl AttachmentChip {
@@ -45,7 +47,9 @@ impl AttachmentChip {
         Self {
             id: id.into(),
             attachment,
+            detail: None,
             on_remove: None,
+            disabled: false,
         }
     }
 
@@ -53,14 +57,34 @@ impl AttachmentChip {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    /// Uses caller-provided attachment metadata instead of formatting its byte count.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(Some(detail.into()));
+        self
+    }
+
+    /// Hides size metadata when the caller supplied neither bytes nor display text.
+    pub fn hide_detail(mut self) -> Self {
+        self.detail = Some(None);
+        self
+    }
+
+    /// Keeps the attachment and its Remove affordance visible without allowing removal.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for AttachmentChip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let side = theme.avatar_size(AvatarSize::Md);
         let item = self.attachment;
+        let remove_key = item.key.clone();
         let face = match &item.preview {
             Some(preview) => div()
                 .size(side)
@@ -85,25 +109,37 @@ impl RenderOnce for AttachmentChip {
                         .color(colors.fg_muted),
                 ),
         };
-        let detail = match item.progress {
-            Some(share) => div()
-                .w_full()
-                .h(theme.progress_thickness())
-                .rounded_full()
-                .bg(colors.hover)
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(share))
-                        .rounded_full()
-                        .bg(colors.accent),
-                )
-                .into_any_element(),
-            None => div()
-                .text_size(theme.text_size(TextSize::Xs))
-                .text_color(colors.fg_subtle)
-                .child(file_size(item.bytes, false))
-                .into_any_element(),
+        let detail = match (item.progress, self.detail) {
+            (Some(share), _) => Some(
+                div()
+                    .w_full()
+                    .h(theme.progress_thickness())
+                    .rounded_full()
+                    .bg(colors.hover)
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(share))
+                            .rounded_full()
+                            .bg(colors.accent),
+                    )
+                    .into_any_element(),
+            ),
+            (None, Some(Some(detail))) => Some(
+                div()
+                    .text_size(theme.text_size(TextSize::Xs))
+                    .text_color(colors.fg_subtle)
+                    .child(detail)
+                    .into_any_element(),
+            ),
+            (None, Some(None)) => None,
+            (None, None) => Some(
+                div()
+                    .text_size(theme.text_size(TextSize::Xs))
+                    .text_color(colors.fg_subtle)
+                    .child(file_size(item.bytes, false))
+                    .into_any_element(),
+            ),
         };
         div()
             .min_w_0()
@@ -130,14 +166,19 @@ impl RenderOnce for AttachmentChip {
                             .font_weight(FontWeight::MEDIUM)
                             .child(Ellipsis::new(item.name.clone())),
                     )
-                    .child(detail),
+                    .children(detail),
             )
             .children(self.on_remove.map(|remove| {
                 IconButton::new((self.id.clone(), "remove"), IconName::X)
+                    .debug_selector(move || format!("attachment-remove-{remove_key}"))
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip("Remove")
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| {
+                        if disabled {
+                            return;
+                        }
                         log::info!("attachment: removed");
                         remove(window, cx)
                     })

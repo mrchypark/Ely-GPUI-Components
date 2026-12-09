@@ -12,8 +12,10 @@ mod swipe;
 mod tests;
 mod tree;
 
-pub use directory::{DirEntry, DirectoryListing};
-pub(crate) use directory::{OnClimb, listed, path_bar};
+pub use directory::{
+    DirEntry, DirectoryListing, DirectorySort, DirectorySortColumn, DirectorySortPolicy,
+};
+pub(crate) use directory::{OnClimb, listed, natural_name, path_bar};
 pub(crate) use files::Folder;
 pub use files::{FileTree, GitStatus};
 pub use grouped::GroupedList;

@@ -1,7 +1,12 @@
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{AppContext as _, Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::{BlockData, BlockEditor, BlockKind};
-use crate::{forms, theme::Theme};
+use crate::{
+    forms,
+    theme::{ActiveTheme, Mode, Theme},
+};
 
 mod markdown;
 mod scroll;
@@ -145,6 +150,47 @@ fn a_press_in_a_blocks_text_puts_the_caret_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert_eq!(blocks(&editor, cx).len(), 2);
+}
+
+#[gpui::test]
+fn a_diagram_redraws_for_the_current_theme(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Theme::init(cx);
+        Theme::set_mode_now(Mode::Light, cx);
+        forms::bind_keys(cx);
+        crate::documents::bind_keys(cx);
+    });
+    let rendered = Rc::new(RefCell::new(Vec::new()));
+    let calls = rendered.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let calls = calls.clone();
+        let editor = cx.new(|cx| {
+            BlockEditor::new(
+                vec![BlockData::new(
+                    BlockKind::Diagram,
+                    ["graph LR; light --> dark"],
+                )],
+                window,
+                cx,
+            )
+            .diagrams(move |_, cx| {
+                let color = if cx.theme().is_dark() {
+                    "dark"
+                } else {
+                    "light"
+                };
+                calls.borrow_mut().push(color);
+                Ok(format!(
+                    "<svg xmlns='http://www.w3.org/2000/svg'><rect fill='{color}' /></svg>"
+                ))
+            })
+        });
+        Full(editor)
+    });
+    settle(cx);
+    cx.update(|_, cx| Theme::set_mode_now(Mode::Dark, cx));
+    settle(cx);
+    assert_eq!(rendered.borrow().as_slice(), ["light", "dark"]);
 }
 
 /// The editor at a fixed width inside a row, as a page holds it.

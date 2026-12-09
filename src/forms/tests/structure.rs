@@ -78,8 +78,8 @@ fn label_and_field_forward_current_bounds_to_no_hover_help(cx: &mut TestAppConte
 use crate::{
     buttons::Button,
     forms::{
-        Choice, DatePicker, EmailInput, FieldArray, Form, FormField, Input, InputEvent, InputGroup,
-        MentionInput, NumberInput, Select, Slider, TagInput, TextInput,
+        Choice, DatePicker, EmailInput, FieldArray, Form, FormField, Input, InputAddon, InputEvent,
+        InputGroup, MentionInput, NumberInput, Select, Slider, TagInput, TextInput,
     },
     layout::tests::narrow_width,
 };
@@ -311,4 +311,42 @@ fn fields_fill_a_column_their_block_measures_by_content(cx: &mut TestAppContext)
         [px(240.0); 9],
         "each field spans the card inside its padding"
     );
+}
+
+#[gpui::test]
+fn input_group_keeps_its_value_and_addons_in_a_narrow_frame(cx: &mut TestAppContext) {
+    setup(cx);
+    let (_, cx) = cx.add_window_view(|_, _| NarrowGroup);
+    cx.run_until_parked();
+    let group = cx.debug_bounds("group-root").expect("the group draws");
+    let text = cx.debug_bounds("text-input").expect("the value draws");
+    assert_eq!(group.size.width, px(240.));
+    assert!(
+        text.size.width >= px(64.),
+        "the value keeps a readable lane: {text:?}"
+    );
+    assert!(text.left() >= group.left() && text.right() <= group.right());
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json().expect("accessibility tree"));
+    assert!(
+        tree.contains("ely.dev"),
+        "the caller value stays exposed: {tree}"
+    );
+    assert!(tree.contains(".com"), "the suffix stays exposed: {tree}");
+}
+
+struct NarrowGroup;
+
+impl Render for NarrowGroup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = window.use_keyed_state("group-visibility", cx, |window, cx| {
+            let mut input = TextInput::new(window, cx);
+            input.set_text("ely.dev", cx);
+            input
+        });
+        div().w(px(280.)).p_5().child(
+            InputGroup::new(&field)
+                .before(InputAddon::text("https://"))
+                .after(InputAddon::text(".com")),
+        )
+    }
 }

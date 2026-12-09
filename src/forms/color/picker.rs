@@ -45,86 +45,9 @@ pub(crate) fn pointed(color: Hsva, area: Area, bounds: Bounds<Pixels>, at: Point
     }
 }
 
-struct Grip {
-    owner: EntityId,
-    area: Area,
-}
-
-/// The picker's own color, which keeps a hue through grays, its hex field, and where its areas sit.
-struct Picking {
-    color: Hsva,
-    committed: Hsla,
-    field: Entity<TextInput>,
-    field_baseline: String,
-    format: Format,
-    opaque: bool,
-    on_change: Option<OnColor>,
-    areas: [Bounds<Pixels>; 3],
-    touch: Option<(Area, Point<Pixels>)>,
-    _events: Subscription,
-}
-
-impl Picking {
-    fn commit(&mut self, color: Hsva, window: &mut Window, cx: &mut Context<Self>) {
-        let color = if self.opaque {
-            Hsva { a: 1.0, ..color }
-        } else {
-            color
-        };
-        let value: Hsla = color.to_rgba().into();
-        self.color = color;
-        self.committed = value;
-        log::debug!("color picker: {}", hex(color.to_rgba()));
-        if let Some(on_change) = self.on_change.clone() {
-            on_change(value, window, cx);
-        }
-        cx.notify();
-    }
-}
-
-fn picking(id: &ElementId, value: Hsla, window: &mut Window, cx: &mut App) -> Entity<Picking> {
-    window.use_keyed_state(
-        (id.clone(), "picking"),
-        cx,
-        |window, cx: &mut Context<Picking>| {
-            let field = cx.new(|cx| TextInput::new(window, cx).max_len(9));
-            let events = cx.subscribe_in(&field, window, |picking, field, event, window, cx| {
-                if !matches!(event, InputEvent::Submit | InputEvent::Blur) {
-                    return;
-                }
-                let text = field.read(cx).text().to_string();
-                if text == picking.field_baseline {
-                    return;
-                }
-                match parse_hex(&text) {
-                    Ok(rgba) => {
-                        picking.field_baseline = text;
-                        let color = Hsva::from_rgba(rgba, picking.color.h);
-                        picking.commit(color, window, cx);
-                    }
-                    Err(problem) => {
-                        log::info!("color picker: {problem}; kept the last color");
-                        let shown = hex(picking.color.to_rgba());
-                        picking.field_baseline = shown.clone();
-                        field.update(cx, |field, cx| field.set_text(shown, cx));
-                    }
-                }
-            });
-            Picking {
-                color: Hsva::from_rgba(value.to_rgb(), 0.0),
-                committed: value,
-                field,
-                field_baseline: String::new(),
-                format: Format::default(),
-                opaque: false,
-                on_change: None,
-                areas: [Bounds::default(); 3],
-                touch: None,
-                _events: events,
-            }
-        },
-    )
-}
+#[path = "picker_state.rs"]
+mod state;
+use state::{Grip, Picking, picking};
 
 /// A color by saturation and value, hue and alpha, or typed as hex.
 #[derive(IntoElement)]
@@ -133,6 +56,7 @@ pub struct ColorPicker {
     value: Hsla,
     alpha: bool,
     on_change: Option<OnColor>,
+    disabled: bool,
 }
 
 impl ColorPicker {
@@ -142,12 +66,18 @@ impl ColorPicker {
             value: value.into(),
             alpha: true,
             on_change: None,
+            disabled: false,
         }
     }
 
     /// Hides the alpha rail; colors stay opaque.
     pub fn opaque(mut self) -> Self {
         self.alpha = false;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -164,6 +94,7 @@ fn area(
     state: &Entity<Picking>,
     owner: EntityId,
     touch_mode: bool,
+    disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let (moved, pressed, measured, touch) =
         (state.clone(), state.clone(), state.clone(), state.clone());
@@ -177,29 +108,35 @@ fn area(
         .debug_selector(move || selector.into())
         .relative()
         .w_full()
-        .cursor_crosshair()
-        .on_drag(Grip { owner, area: which }, |_, _, _, cx| {
-            cx.new(|_| EmptyView)
+        .when(!disabled, |area| area.cursor_crosshair())
+        .when(!disabled, |area| {
+            area.on_drag(Grip { owner, area: which }, |_, _, _, cx| {
+                cx.new(|_| EmptyView)
+            })
         })
-        .on_drag_move(move |event: &DragMoveEvent<Grip>, window, cx| {
-            let grip = event.drag(cx);
-            if grip.owner != owner || grip.area != which {
-                return;
-            }
-            let (bounds, at) = (event.bounds, event.event.position);
-            moved.update(cx, |picking, cx| {
-                let next = pointed(picking.color, which, bounds, at);
-                picking.commit(next, window, cx);
-            });
+        .when(!disabled, |area| {
+            area.on_drag_move(move |event: &DragMoveEvent<Grip>, window, cx| {
+                let grip = event.drag(cx);
+                if grip.owner != owner || grip.area != which {
+                    return;
+                }
+                let (bounds, at) = (event.bounds, event.event.position);
+                moved.update(cx, |picking, cx| {
+                    let next = pointed(picking.color, which, bounds, at);
+                    picking.commit(next, window, cx);
+                });
+            })
         })
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            let at = event.position;
-            pressed.update(cx, |picking, cx| {
-                let next = pointed(picking.color, which, picking.areas[which as usize], at);
-                picking.commit(next, window, cx);
-            });
+        .when(!disabled, |area| {
+            area.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let at = event.position;
+                pressed.update(cx, |picking, cx| {
+                    let next = pointed(picking.color, which, picking.areas[which as usize], at);
+                    picking.commit(next, window, cx);
+                });
+            })
         })
-        .when(touch_mode, |area| {
+        .when(touch_mode && !disabled, |area| {
             area.child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -268,6 +205,7 @@ fn area(
 impl RenderOnce for ColorPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = picking(&self.id, self.value, window, cx);
+        let disabled = self.disabled;
         let value = if self.alpha {
             self.value
         } else {
@@ -277,7 +215,7 @@ impl RenderOnce for ColorPicker {
             picking.on_change = self.on_change.clone();
             picking.opaque = !self.alpha;
             if picking.committed != value {
-                picking.color = Hsva::from_rgba(value.to_rgb(), picking.color.h);
+                picking.color = Hsva::from_rgba(value.to_rgb(), 0.0);
                 picking.committed = value;
             }
         });
@@ -290,6 +228,11 @@ impl RenderOnce for ColorPicker {
                 picking.field_baseline.clone(),
             )
         };
+        field.update(cx, |field, cx| {
+            if field.is_disabled() != disabled {
+                field.set_disabled(disabled, cx);
+            }
+        });
         let shown = hex(color.to_rgba());
         let input = field.read(cx);
         if !input.focus().is_focused(window) && input.text() == baseline && input.text() != shown {
@@ -335,6 +278,7 @@ impl RenderOnce for ColorPicker {
             &state,
             owner,
             theme.touch_mode,
+            disabled,
         )
         .h(theme.color_plane())
         .rounded(radius)
@@ -363,6 +307,7 @@ impl RenderOnce for ColorPicker {
         )
         .child(
             thumb(solid, color.s)
+                .debug_selector(|| "color-picker-plane-thumb".to_string())
                 .top(relative(1.0 - color.v))
                 .mt(knob * -0.5),
         );
@@ -385,6 +330,7 @@ impl RenderOnce for ColorPicker {
             &state,
             owner,
             theme.touch_mode,
+            disabled,
         )
         .h(hit)
         .flex()
@@ -392,6 +338,7 @@ impl RenderOnce for ColorPicker {
         .children(bands)
         .child(
             thumb(hue_at(color.h), color.h / 360.0)
+                .debug_selector(|| "color-picker-hue-thumb".to_string())
                 .top(relative(0.5))
                 .mt(knob * -0.5),
         );
@@ -402,6 +349,7 @@ impl RenderOnce for ColorPicker {
                 &state,
                 owner,
                 theme.touch_mode,
+                disabled,
             )
             .h(hit)
             .child(
@@ -442,21 +390,30 @@ impl RenderOnce for ColorPicker {
             .flex()
             .items_center()
             .gap_2()
-            .child(ColorSwatch::new((self.id.clone(), "preview"), current).size(ControlSize::Md))
+            .child(
+                div()
+                    .debug_selector(|| "color-picker-preview".to_string())
+                    .child(
+                        ColorSwatch::new((self.id.clone(), "preview"), current)
+                            .size(ControlSize::Md),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
-                    .child(format_select(&self.id, format, set_format)),
+                    .child(format_select(&self.id, format, set_format, disabled)),
             )
-            .child(EyeDropper::new((self.id.clone(), "dropper")).on_pick(
-                move |picked, window, cx| {
-                    dropped.update(cx, |picking, cx| {
-                        let color = Hsva::from_rgba(picked.to_rgb(), picking.color.h);
-                        picking.commit(color, window, cx);
-                    })
-                },
-            ));
-        let fields = typed_fields(&self.id, format, color, &field, commit, cx);
+            .child(
+                EyeDropper::new((self.id.clone(), "dropper"))
+                    .disabled(disabled)
+                    .on_pick(move |picked, window, cx| {
+                        dropped.update(cx, |picking, cx| {
+                            let color = Hsva::from_rgba(picked.to_rgb(), picking.color.h);
+                            picking.commit(color, window, cx);
+                        })
+                    }),
+            );
+        let fields = typed_fields(&self.id, format, color, &field, commit, disabled, cx);
         let rails: Vec<AnyElement> = [
             Some(hue.into_any_element()),
             alpha.map(IntoElement::into_any_element),
@@ -466,11 +423,13 @@ impl RenderOnce for ColorPicker {
         .collect();
         div()
             .id(self.id)
+            .debug_selector(|| "color-picker-root".to_string())
             .flex()
             .flex_col()
             .gap_3()
             .px(knob * 0.5)
             .pt(knob * 0.5)
+            .when(disabled, |picker| picker.opacity(0.65))
             .child(plane)
             .children(rails)
             .child(row)

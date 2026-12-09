@@ -41,6 +41,7 @@ pub struct CoordinateDisplay {
     id: ElementId,
     at: LatLon,
     format: CoordFormat,
+    disabled: bool,
 }
 
 impl CoordinateDisplay {
@@ -49,6 +50,7 @@ impl CoordinateDisplay {
             id: id.into(),
             at,
             format: CoordFormat::default(),
+            disabled: false,
         }
     }
 
@@ -56,11 +58,19 @@ impl CoordinateDisplay {
         self.format = format;
         self
     }
+
+    /// Leaves the coordinate readable while making its copy control unavailable.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for CoordinateDisplay {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        CopyableText::new(self.id, written(self.at, self.format)).tabular()
+        CopyableText::new(self.id, written(self.at, self.format))
+            .tabular()
+            .disabled(self.disabled)
     }
 }
 

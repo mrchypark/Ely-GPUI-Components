@@ -1,4 +1,7 @@
-use gpui::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div};
+use gpui::{
+    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::markdown::{reading_minutes, words};
@@ -54,10 +57,25 @@ impl RenderOnce for WordCount {
                 colors.fg_subtle,
             ),
         };
-        tabular(div().flex().gap_1().text_color(colors.fg_subtle))
-            .child(words)
-            .child("·")
-            .child(div().text_color(color).child(characters))
+        tabular(
+            div()
+                .debug_selector(|| "document-word-count".into())
+                .min_w_0()
+                .max_w_full()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .text_color(colors.fg_subtle),
+        )
+        .child(words)
+        .child("·")
+        .child(
+            div()
+                .min_w_0()
+                .max_w_full()
+                .text_color(color)
+                .child(characters),
+        )
     }
 }
 
@@ -76,7 +94,14 @@ impl ReadingTime {
 impl RenderOnce for ReadingTime {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let minutes = reading_minutes(words(&self.text));
-        tabular(div().text_color(cx.theme().colors.fg_subtle)).child(if minutes == 0 {
+        tabular(
+            div()
+                .debug_selector(|| "document-reading-time".into())
+                .min_w_0()
+                .max_w_full()
+                .text_color(cx.theme().colors.fg_subtle),
+        )
+        .child(if minutes == 0 {
             "Nothing to read yet".to_string()
         } else {
             format!("{minutes} min read")

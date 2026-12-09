@@ -197,6 +197,7 @@ fn twice_mode_keeps_the_double_click_fallback(cx: &mut TestAppContext) {
         .center();
     cx.simulate_click(center, Modifiers::none());
     cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |probe, _| probe.confirms), 0);
     cx.simulate_click(center, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |probe, _| probe.confirms), 1);

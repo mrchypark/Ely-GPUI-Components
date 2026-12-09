@@ -97,6 +97,7 @@ pub struct Card {
     base: Div,
     header: Option<CardHeader>,
     footer: Option<AnyElement>,
+    content_padding: Option<gpui::Pixels>,
     body: SmallVec<[AnyElement; 2]>,
 }
 
@@ -106,6 +107,7 @@ impl Card {
             base: div(),
             header: None,
             footer: None,
+            content_padding: None,
             body: SmallVec::new(),
         }
     }
@@ -117,6 +119,11 @@ impl Card {
 
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
+        self
+    }
+
+    pub fn content_padding(mut self, padding: gpui::Pixels) -> Self {
+        self.content_padding = Some(padding);
         self
     }
 }
@@ -142,7 +149,17 @@ impl RenderOnce for Card {
             .when_some(self.header, |card, header| {
                 card.child(div().px_5().pt_5().child(header))
             })
-            .child(div().p_5().flex().flex_col().gap_3().children(self.body))
+            .child(
+                div()
+                    .when_some(self.content_padding, |body, padding| {
+                        body.px(padding).py(padding)
+                    })
+                    .when(self.content_padding.is_none(), |body| body.p_5())
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(self.body),
+            )
             .when_some(self.footer, |card, footer| {
                 card.child(
                     div()

@@ -1,6 +1,6 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gpui::{App, Context, EntityId, Global, Window, WindowId};
+use gpui::{App, Bounds, Context, EntityId, Global, Pixels, WeakEntity, Window, WindowId};
 
 use super::TextInput;
 
@@ -22,6 +22,34 @@ pub struct TextInputOwner {
 struct InputOwnerReporter(Rc<dyn Fn(TextInputOwner)>);
 
 impl Global for InputOwnerReporter {}
+
+#[derive(Default)]
+struct TextInputs(RefCell<Vec<WeakEntity<TextInput>>>);
+
+impl Global for TextInputs {}
+
+pub(super) fn register_text_input(input: WeakEntity<TextInput>, cx: &mut Context<TextInput>) {
+    let mut inputs = cx.default_global::<TextInputs>().0.borrow_mut();
+    inputs.retain(|input| input.upgrade().is_some());
+    inputs.push(input);
+}
+
+/// Returns the outer bounds of the live focused, enabled text input in this window (stored weakly).
+pub fn focused_text_input_bounds(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    let inputs = {
+        let inputs = cx.try_global::<TextInputs>()?;
+        let mut inputs = inputs.0.borrow_mut();
+        inputs.retain(|input| input.upgrade().is_some());
+        inputs.clone()
+    };
+    inputs.into_iter().rev().find_map(|input| {
+        let input = input.upgrade()?;
+        let input = input.read(cx);
+        (input.focus.is_focused(window) && !input.disabled)
+            .then(|| input.reveal_bounds())
+            .flatten()
+    })
+}
 
 /// Set the app-wide owner reporter; per-instance observers override it. Call at startup; later calls replace it.
 pub fn set_input_owner_reporter(reporter: impl Fn(TextInputOwner) + 'static, cx: &mut App) {

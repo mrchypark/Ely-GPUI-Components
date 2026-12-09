@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::{
     buttons::SegmentedControl,
-    forms::{Grid, OnValue, finder, grid, rows},
+    forms::{Grid, OnValue, finder, grid, rows, set_finder_disabled},
     primitives::Image,
     theme::{ActiveTheme, ControlSize},
 };
@@ -59,6 +59,7 @@ pub struct StickerPicker {
     id: ElementId,
     packs: Vec<StickerPack>,
     on_pick: Option<OnValue>,
+    disabled: bool,
 }
 
 impl StickerPicker {
@@ -80,6 +81,7 @@ impl StickerPicker {
             id: id.into(),
             packs,
             on_pick: None,
+            disabled: false,
         }
     }
 
@@ -91,10 +93,17 @@ impl StickerPicker {
         self.on_pick = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the packs and stickers visible without changing pack, search, or selection.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for StickerPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let first = self.packs[0].name.clone();
         let chosen = window.use_keyed_state((self.id.clone(), "pack"), cx, |_, _| first.clone());
         if !self.packs.iter().any(|pack| pack.name == *chosen.read(cx)) {
@@ -103,6 +112,7 @@ impl RenderOnce for StickerPicker {
         }
         let pack = chosen.read(cx).clone();
         let finder = finder(&self.id, "Search stickers", window, cx);
+        set_finder_disabled(&finder, disabled, cx);
         let query = finder.read(cx).query.clone();
         let packs = (self.packs.len() > 1).then(|| {
             let (id, choose) = (self.id.clone(), chosen.clone());
@@ -113,6 +123,7 @@ impl RenderOnce for StickerPicker {
                     |packs, each| packs.segment(each.name.clone(), each.name.clone(), None),
                 )
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |name, _, cx| {
                     log::info!("sticker picker {id}: pack {name}");
                     choose.update(cx, |chosen, cx| {
@@ -153,6 +164,9 @@ impl RenderOnce for StickerPicker {
                         .into_any_element()
                 }),
                 pick: Rc::new(move |ix, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     let key = &picked[ix].key;
                     log::info!("sticker picker {id}: {key}");
                     if let Some(on_pick) = &on_pick {

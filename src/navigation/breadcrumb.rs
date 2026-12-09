@@ -2,11 +2,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
 use crate::{
-    forms::{Choice, Listing, listing},
+    forms::{A11yDisabled, Choice, Listing, listing},
     primitives::{Icon, IconName, tab_stop},
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
 };
@@ -60,6 +60,7 @@ pub struct Breadcrumb {
     id: ElementId,
     crumbs: Vec<Crumb>,
     on_select: Option<OnLevel>,
+    disabled: bool,
 }
 
 impl Breadcrumb {
@@ -68,6 +69,7 @@ impl Breadcrumb {
             id: id.into(),
             crumbs: crumbs.into_iter().collect(),
             on_select: None,
+            disabled: false,
         }
     }
 
@@ -79,6 +81,12 @@ impl Breadcrumb {
         self.on_select = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the path visible while stopping path navigation and sibling menus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Breadcrumb {
@@ -88,13 +96,19 @@ impl RenderOnce for Breadcrumb {
             "breadcrumb {:?} has no levels",
             self.id
         );
+        let disabled = self.disabled;
         let last = self.crumbs.len() - 1;
         let mut levels: Vec<AnyElement> = Vec::new();
         for (level, crumb) in self.crumbs.into_iter().enumerate() {
             let here: ElementId = (self.id.clone(), format!("crumb-{level}")).into();
             let listed = !crumb.siblings.is_empty();
             let active = listed || level < last;
-            let focus = tab_stop((here.clone(), "focus").into(), active, window, cx);
+            let focus = tab_stop(
+                (here.clone(), "focus").into(),
+                active && !disabled,
+                window,
+                cx,
+            );
             let focused = focus.is_focused(window);
             let theme = cx.theme();
             let colors = &theme.colors;
@@ -103,9 +117,10 @@ impl RenderOnce for Breadcrumb {
             } else {
                 colors.fg_muted
             };
+            let label = crumb.label.clone();
             let trigger = div()
                 .id(here.clone())
-                .track_focus(&focus)
+                .when(active && !disabled, |crumb| crumb.track_focus(&focus))
                 .relative()
                 .flex()
                 .items_center()
@@ -126,7 +141,10 @@ impl RenderOnce for Breadcrumb {
                     FontWeight::NORMAL
                 })
                 .text_color(fg)
-                .when(active, |crumb| {
+                .when(active, |trigger| {
+                    trigger.role(Role::Button).aria_label(label)
+                })
+                .when(active && !disabled, |crumb| {
                     crumb
                         .map(|crumb| theme.touch_target(crumb))
                         .cursor_pointer()
@@ -151,12 +169,15 @@ impl RenderOnce for Breadcrumb {
                     on_select(level, value, window, cx);
                 }
             };
-            let element = if listed {
+            let element = if disabled && active {
+                A11yDisabled::new(trigger).into_any_element()
+            } else if listed {
                 let list = Listing {
                     id: &here,
                     rows: Rc::new(crumb.siblings),
                     selected: Some(&crumb.value),
                     focused,
+                    rtl: false,
                 };
                 listing(list, trigger, go, window, cx).into_any_element()
             } else if active {

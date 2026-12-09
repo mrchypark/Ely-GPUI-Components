@@ -163,6 +163,25 @@ fn a_slot_pick_hands_on_its_start(cx: &mut TestAppContext) {
     );
 }
 
+fn disabled_slots(_: &Planning, owner: Entity<Planning>) -> gpui::AnyElement {
+    AvailabilityPicker::new("slots", [date(2026, 9, 28), date(2026, 9, 29)])
+        .zone(TimeZone::UTC)
+        .hours(9, 12)
+        .busy([(at(28, 9), at(28, 10))])
+        .now(at(27, 12))
+        .disabled(true)
+        .on_pick(move |start, _, cx| note(&owner, format!("pick {start}"), cx))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_disabled_availability_picker_keeps_open_slots_inert(cx: &mut TestAppContext) {
+    let (host, cx) = planning(disabled_slots, cx);
+    tab_to(3, cx);
+    press("space", cx);
+    assert!(heard(&host, cx).is_empty());
+}
+
 fn paged(host: &Planning, owner: Entity<Planning>) -> gpui::AnyElement {
     let first = host.month;
     let dawn = date(2026, 8, 31).at(0, 0, 0, 0).to_zoned(TimeZone::UTC);

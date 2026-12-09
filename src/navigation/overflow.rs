@@ -1,33 +1,44 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    Stateful, Styled, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 use crate::{
-    forms::{Choice, Listing, OnValue, listing},
+    forms::{A11yDisabled, Choice, Listing, OnValue, Picker, listing},
     primitives::{Icon, IconName, tab_stop},
     theme::{ActiveTheme, ControlSize, IconSize, Radius},
 };
 
 /// A small icon button that lists `rows`; picking one runs `on_pick`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn list_button(
     id: &ElementId,
     icon: IconName,
     rows: Rc<Vec<Choice>>,
     selected: Option<&SharedString>,
+    disabled: bool,
     on_pick: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> Stateful<Div> {
-    let focus = tab_stop((id.clone(), "focus").into(), true, window, cx);
-    let focused = focus.is_focused(window);
+) -> AnyElement {
+    let focus = tab_stop((id.clone(), "focus").into(), !disabled, window, cx);
+    let focused = !disabled && focus.is_focused(window);
+    let picker = window.use_keyed_state((id.clone(), "picker"), cx, |_, _| Picker::default());
+    if disabled && picker.read(cx).open {
+        let highlighted = picker.read(cx).highlighted;
+        Picker::show(&picker, false, highlighted, cx);
+    }
+    if disabled && focus.is_focused(window) {
+        window.blur(cx);
+    }
     let theme = cx.theme();
     let colors = &theme.colors;
     let trigger = div()
         .id((id.clone(), "button"))
-        .track_focus(&focus)
+        .role(Role::Button)
+        .when(!disabled, |trigger| trigger.track_focus(&focus))
         .relative()
         .flex()
         .flex_none()
@@ -41,17 +52,24 @@ pub(crate) fn list_button(
         } else {
             gpui::transparent_black()
         })
-        .cursor_pointer()
-        .hover(|style| style.bg(colors.hover))
+        .when(!disabled, |trigger| {
+            trigger
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.hover))
+        })
         .child(Icon::new(icon).size(IconSize::Sm).color(colors.fg_muted));
     let trigger = theme.touch_target(trigger);
+    if disabled {
+        return A11yDisabled::new(trigger).into_any_element();
+    }
     let list = Listing {
         id,
         rows,
         selected,
         focused,
+        rtl: false,
     };
-    listing(list, trigger, on_pick, window, cx)
+    listing(list, trigger, on_pick, window, cx).into_any_element()
 }
 
 /// A button that lists every tab, for a strip too narrow to show them all.
@@ -100,6 +118,7 @@ impl RenderOnce for TabOverflowMenu {
             IconName::ChevronDown,
             Rc::new(self.tabs),
             self.selected.as_ref(),
+            false,
             move |value, window, cx| {
                 log::info!("tab overflow menu {id:?}: {value}");
                 if let Some(on_select) = &on_select {

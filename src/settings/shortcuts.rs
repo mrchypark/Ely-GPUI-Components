@@ -1,6 +1,6 @@
 use gpui::{
-    App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div,
+    App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
 };
 
 use crate::{
@@ -35,16 +35,20 @@ impl KeyboardShortcutsList {
     }
 }
 
-/// The shortcuts whose name or keys hold every word of `query`.
+/// The shortcuts whose group, name, or keys hold every word of `query`.
 pub(crate) fn kept<'a>(shortcuts: &'a [Shortcut], query: &str) -> Vec<&'a Shortcut> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     shortcuts
         .iter()
         .filter(|shortcut| {
-            let (name, keys) = (shortcut.name.to_lowercase(), shortcut.keys.to_lowercase());
+            let (group, name, keys) = (
+                shortcut.group.to_lowercase(),
+                shortcut.name.to_lowercase(),
+                shortcut.keys.to_lowercase(),
+            );
             words
                 .iter()
-                .all(|word| name.contains(word) || keys.contains(word))
+                .all(|word| group.contains(word) || name.contains(word) || keys.contains(word))
         })
         .collect()
 }
@@ -52,6 +56,7 @@ pub(crate) fn kept<'a>(shortcuts: &'a [Shortcut], query: &str) -> Vec<&'a Shortc
 impl RenderOnce for KeyboardShortcutsList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let query = self.search.read(cx).text().to_string();
+        let search_id = self.search.entity_id().as_u64();
         let theme = cx.theme();
         let kept = kept(&self.shortcuts, &query);
         let mut groups: Vec<SharedString> = Vec::new();
@@ -60,23 +65,32 @@ impl RenderOnce for KeyboardShortcutsList {
                 groups.push(shortcut.group.clone());
             }
         }
-        let body =
-            groups.into_iter().map(|group| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .pt_3()
-                            .pb_1()
-                            .text_size(theme.text_size(TextSize::Xs))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.colors.fg_subtle)
-                            .child(group.clone()),
-                    )
-                    .children(kept.iter().filter(|shortcut| shortcut.group == group).map(
-                        |shortcut| {
+        let body = groups.into_iter().enumerate().map(|(group_ix, group)| {
+            div()
+                .id(format!("keyboard-shortcuts-group-{search_id}-{group_ix}"))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .pt_3()
+                        .pb_1()
+                        .text_size(theme.text_size(TextSize::Xs))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.colors.fg_subtle)
+                        .child(group.clone()),
+                )
+                .children(
+                    kept.iter()
+                        .filter(|shortcut| shortcut.group == group)
+                        .enumerate()
+                        .map(|(row_ix, shortcut)| {
                             div()
+                                .id(format!(
+                                    "keyboard-shortcuts-row-{search_id}-{group_ix}-{row_ix}"
+                                ))
+                                .role(Role::ListItem)
+                                .aria_label(shortcut.name.clone())
+                                .aria_description(shortcut.keys.clone())
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -92,10 +106,11 @@ impl RenderOnce for KeyboardShortcutsList {
                                         .child(Ellipsis::new(shortcut.name.clone())),
                                 )
                                 .child(div().flex_none().child(KbdCombo::new(&shortcut.keys)))
-                        },
-                    ))
-            });
+                        }),
+                )
+        });
         div()
+            .id(("keyboard-shortcuts", search_id))
             .flex()
             .flex_col()
             .child(Input::new(&self.search).prefix(Icon::new(IconName::Search).size(IconSize::Sm)))
@@ -126,6 +141,11 @@ mod tests {
             names("find cmd"),
             ["Find"],
             "or across the name and the keys"
+        );
+        assert_eq!(
+            names("general"),
+            ["Undo", "Find"],
+            "the group is searchable"
         );
         assert_eq!(names(""), ["Undo", "Find"]);
     }

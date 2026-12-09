@@ -66,6 +66,7 @@ pub struct GifPicker {
     categories: Vec<SharedString>,
     on_query: Option<OnValue>,
     on_pick: Option<OnValue>,
+    disabled: bool,
 }
 
 impl GifPicker {
@@ -82,6 +83,7 @@ impl GifPicker {
             categories: Vec::new(),
             on_query: None,
             on_pick: None,
+            disabled: false,
         }
     }
 
@@ -111,10 +113,17 @@ impl GifPicker {
         self.on_pick = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps results visible without allowing search, category, or GIF selection changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for GifPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let search = window.use_keyed_state(
             (self.id.clone(), "search"),
             cx,
@@ -146,6 +155,7 @@ impl RenderOnce for GifPicker {
         );
         search.update(cx, |search, _| search.on_query = self.on_query.clone());
         let input = search.read(cx).input.clone();
+        input.update(cx, |input, cx| input.set_disabled(disabled, cx));
         let empty = input.read(cx).text().trim().is_empty();
         let scroll = window
             .use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
@@ -163,7 +173,7 @@ impl RenderOnce for GifPicker {
                 .iter()
                 .map(|gif| {
                     let id = (self.id.clone(), format!("gif-focus-{}", gif.key)).into();
-                    tab_stop(id, true, window, cx)
+                    tab_stop(id, !disabled, window, cx)
                 })
                 .collect(),
         };
@@ -184,6 +194,7 @@ impl RenderOnce for GifPicker {
                     )
                     .variant(ButtonVariant::Subtle)
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_click(move |_, _, cx| {
                         log::info!("gif picker: category {words}");
                         let words = words.clone();
@@ -245,17 +256,23 @@ impl RenderOnce for GifPicker {
                         .rounded(round)
                         .border_1()
                         .border_color(gpui::transparent_black())
-                        .track_focus(&focus)
-                        .focus_ring(cx)
-                        .cursor_pointer()
+                        .when(!disabled, |tile| {
+                            tile.track_focus(&focus).focus_ring(cx).cursor_pointer()
+                        })
                         .map(|tile| theme.touch_target(tile))
                         .tooltip(Tooltip::text(gif.title.clone()))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_click(move |_, window, cx| {
-                            log::info!("gif picker {owner}: {key}");
-                            if let Some(on_pick) = &on_pick {
-                                on_pick(&key, window, cx);
-                            }
+                        .when(!disabled, |tile| {
+                            tile.on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                        })
+                        .when(!disabled, move |tile| {
+                            tile.on_click(move |_, window, cx| {
+                                log::info!("gif picker {owner}: {key}");
+                                if let Some(on_pick) = &on_pick {
+                                    on_pick(&key, window, cx);
+                                }
+                            })
                         })
                         .child(
                             framed(gif.ratio, cx).rounded(round).child(

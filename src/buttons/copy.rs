@@ -26,6 +26,7 @@ struct Copied {
 pub struct CopyButton {
     id: ElementId,
     text: SharedString,
+    disabled: bool,
 }
 
 impl CopyButton {
@@ -33,7 +34,13 @@ impl CopyButton {
         Self {
             id: id.into(),
             text: text.into(),
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -41,13 +48,19 @@ impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Copied::default());
         let count = state.read(cx).count;
-        let copied = state.read(cx)._reset.is_some();
+        let disabled = self.disabled;
+        let copied = !disabled && state.read(cx)._reset.is_some();
         let theme = cx.theme();
         let success = theme.colors.success;
         let text = self.text;
         let button = IconButton::new("copy", IconName::Copy)
+            .debug_selector(|| "copy-action".into())
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_click(move |_, window, cx| {
+                if disabled {
+                    return;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
                 log::info!("copy button: {} characters copied", text.chars().count());
                 let weak = state.downgrade();

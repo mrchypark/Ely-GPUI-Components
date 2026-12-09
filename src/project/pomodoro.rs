@@ -97,6 +97,7 @@ pub struct PomodoroTimer {
     id: ElementId,
     lengths: Lengths,
     on_phase: Option<OnPhase>,
+    disabled: bool,
 }
 
 impl PomodoroTimer {
@@ -111,6 +112,7 @@ impl PomodoroTimer {
                 rounds: 4,
             },
             on_phase: None,
+            disabled: false,
         }
     }
 
@@ -136,6 +138,11 @@ impl PomodoroTimer {
     /// Gets each phase as it comes, whether it ran out or was skipped.
     pub fn on_phase(mut self, handler: impl Fn(Phase, &mut Window, &mut App) + 'static) -> Self {
         self.on_phase = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -165,6 +172,7 @@ fn advance(
 
 impl RenderOnce for PomodoroTimer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let lengths = self.lengths;
         let cycle = window.use_keyed_state((self.id.clone(), "cycle"), cx, |_, _| Cycle::START);
         let now = cx.background_executor().now();
@@ -231,6 +239,7 @@ impl RenderOnce for PomodoroTimer {
             } else {
                 IconName::Play
             })
+            .disabled(disabled)
             .on_click(move |_, _, cx| {
                 let now = cx.background_executor().now();
                 cycle.update(cx, |cycle, cx| {
@@ -256,6 +265,7 @@ impl RenderOnce for PomodoroTimer {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip("Skip to the next phase")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     advance(&cycle, lengths, on_phase.clone(), window, cx)
                 })
@@ -264,6 +274,7 @@ impl RenderOnce for PomodoroTimer {
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
             .tooltip("Start over")
+            .disabled(disabled)
             .on_click(move |_, _, cx| {
                 log::info!("pomodoro: reset");
                 cycle.update(cx, |cycle, cx| {

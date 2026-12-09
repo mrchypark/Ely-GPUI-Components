@@ -2,10 +2,10 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AppContext as _, Bounds, Context, ElementInputHandler, Entity, IntoElement, ParentElement,
-    PlatformInputHandler, Render, Styled, TestAppContext, VisualTestContext, Window, div,
+    PlatformInputHandler, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 
-use super::{TextInput, TextInputOwner};
+use super::{TextInput, TextInputOwner, focused_text_input_bounds};
 use crate::{forms::Input, theme::Theme};
 
 #[derive(Clone, Default)]
@@ -32,6 +32,388 @@ impl Probe {
 }
 
 struct Fields(Vec<Entity<TextInput>>);
+
+struct RawField(Entity<TextInput>);
+
+struct RightAlignedRawField(Entity<TextInput>, bool);
+
+struct CenterAlignedRawField(Entity<TextInput>);
+
+struct RightAlignedFields {
+    wrapped: Entity<TextInput>,
+    long: Entity<TextInput>,
+}
+
+struct PlaceholderFields {
+    single: Entity<TextInput>,
+    multi: Entity<TextInput>,
+}
+
+impl Render for RawField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w_64().h_16().child(self.0.clone())
+    }
+}
+
+impl Render for RightAlignedRawField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(160.))
+            .h(if self.1 { px(128.) } else { px(32.) })
+            .text_right()
+            .child(self.0.clone())
+    }
+}
+
+impl Render for CenterAlignedRawField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(160.))
+            .h(px(32.))
+            .text_center()
+            .child(self.0.clone())
+    }
+}
+
+impl Render for RightAlignedFields {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_col()
+            .child(
+                div()
+                    .w(px(160.))
+                    .h(px(128.))
+                    .text_right()
+                    .child(self.wrapped.clone()),
+            )
+            .child(
+                div()
+                    .w(px(160.))
+                    .h(px(32.))
+                    .text_right()
+                    .child(self.long.clone()),
+            )
+    }
+}
+
+impl Render for PlaceholderFields {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_col()
+            .child(div().w(px(88.)).h(px(32.)).child(self.single.clone()))
+            .child(div().w(px(88.)).h(px(96.)).child(self.multi.clone()))
+    }
+}
+
+#[gpui::test]
+fn single_line_placeholder_fits_while_raw_value_and_editing_stay_intact(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let raw = "Find caller sample dataset";
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        let single = cx.new(|cx| TextInput::new(window, cx).placeholder(raw));
+        let multi = cx.new(|cx| TextInput::new(window, cx).placeholder(raw).multi_line(2, 4));
+        PlaceholderFields { single, multi }
+    });
+    vcx.run_until_parked();
+    let (single, multi) = view.read_with(vcx, |view, _| (view.single.clone(), view.multi.clone()));
+    let a11y = vcx.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .expect("text input accessibility tree")
+    });
+    assert!(
+        a11y.contains(raw),
+        "accessibility retains the raw placeholder"
+    );
+
+    for rem in [px(16.), px(16. * 53. / 17.)] {
+        vcx.update(|window, _| window.set_rem_size(rem));
+        paint(vcx);
+        single.read_with(vcx, |field, _| {
+            let layout = field
+                .layout
+                .as_ref()
+                .expect("single-line placeholder layout");
+            let line = &layout.lines[0].1;
+            assert!(layout.placeholder);
+            assert!(
+                line.len() < raw.len(),
+                "placeholder is shaped as a fitted line"
+            );
+            assert!(
+                line.width() <= layout.bounds.size.width,
+                "fitted line stays inside the field"
+            );
+            assert_eq!(
+                field.placeholder_text(),
+                raw,
+                "accessibility keeps the raw placeholder"
+            );
+            assert!(field.text().is_empty());
+        });
+    }
+
+    multi.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("multiline placeholder layout");
+        assert!(layout.placeholder);
+        assert!(
+            layout
+                .lines
+                .iter()
+                .any(|(_, line)| !line.wrap_boundaries().is_empty()),
+            "multiline placeholders still wrap into soft lines"
+        );
+        assert_eq!(
+            layout.lines[0].1.len(),
+            raw.len(),
+            "multiline text is not elided"
+        );
+        assert_eq!(field.placeholder_text(), raw);
+    });
+
+    single.update(vcx, |field, cx| field.set_text(raw, cx));
+    paint(vcx);
+    single.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("typed text layout");
+        assert!(
+            !layout.placeholder,
+            "typed text bypasses placeholder fitting"
+        );
+        assert_eq!(field.text(), raw);
+    });
+}
+
+#[gpui::test]
+fn default_left_alignment_keeps_existing_geometry(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        RawField(cx.new(|cx| {
+            let mut field = TextInput::new(window, cx);
+            field.set_text("unchanged left text", cx);
+            field
+        }))
+    });
+    vcx.run_until_parked();
+    let field = view.read_with(vcx, |view, _| view.0.clone());
+    field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("text input was laid out");
+        assert_eq!(layout.text_align, gpui::TextAlign::Left);
+        let start = field.bounds_for(0).expect("start has bounds");
+        assert_eq!(start.left(), layout.bounds.left());
+        assert_eq!(field.offset_for_point(start.origin), 0);
+    });
+}
+
+#[gpui::test]
+fn inherited_right_alignment_round_trips_mixed_rtl_text(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let text = "שלום مرحبا abc";
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        RightAlignedRawField(
+            cx.new(|cx| {
+                let mut field = TextInput::new(window, cx);
+                field.set_text(text, cx);
+                field
+            }),
+            false,
+        )
+    });
+    vcx.run_until_parked();
+    let field = view.read_with(vcx, |view, _| view.0.clone());
+    let offsets = [0, "שלום ".len(), text.len()];
+    field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("text input was laid out");
+        assert_eq!(layout.text_align, gpui::TextAlign::Right);
+        for offset in offsets {
+            let at = field.bounds_for(offset).expect("offset has bounds").origin;
+            assert_eq!(
+                field.offset_for_point(at),
+                offset,
+                "hit-testing preserves the logical offset at {offset}"
+            );
+        }
+    });
+}
+
+#[gpui::test]
+fn inherited_right_alignment_keeps_wrapped_and_long_text_geometry_reachable(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::init_for_tests);
+    let wrapped = "مرحبا بالعالم هذا سطر عربي طويل يلتف داخل الحقل";
+    let long = "אבגדהוזחטיכלמנסעפצקרשת ".repeat(12);
+    let long_len = long.len();
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        let wrapped_field = cx.new(|cx| {
+            let mut field = TextInput::new(window, cx).multi_line(2, 6);
+            field.set_text(wrapped, cx);
+            field
+        });
+        let long_field = cx.new(|cx| {
+            let mut field = TextInput::new(window, cx);
+            field.set_text(long.clone(), cx);
+            field
+        });
+        RightAlignedFields {
+            wrapped: wrapped_field,
+            long: long_field,
+        }
+    });
+    vcx.run_until_parked();
+    let (wrapped_field, long_field) =
+        view.read_with(vcx, |view, _| (view.wrapped.clone(), view.long.clone()));
+    wrapped_field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("wrapped text was laid out");
+        assert_eq!(layout.text_align, gpui::TextAlign::Right);
+        let boxes = field.bounds_for_range(0..wrapped.len());
+        assert!(boxes.len() > 1, "the test text wraps into multiple rows");
+        assert!(boxes.iter().all(|bounds| {
+            bounds.left() >= layout.bounds.left() && bounds.right() <= layout.bounds.right()
+        }));
+        for offset in [0, "مرحبا ".len(), wrapped.len()] {
+            let at = field
+                .bounds_for(offset)
+                .expect("wrapped offset has bounds")
+                .origin;
+            assert_eq!(field.offset_for_point(at), offset);
+        }
+    });
+    focus(&long_field, vcx);
+    long_field.update(vcx, |field, cx| field.move_to(0, cx));
+    paint(vcx);
+    long_field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("long text was laid out");
+        assert!(
+            field.scroll.x < gpui::Pixels::ZERO,
+            "right-aligned long text uses a signed scroll range"
+        );
+        let caret = field.caret_bounds().expect("start caret has bounds");
+        assert!(
+            caret.left() >= layout.bounds.left(),
+            "the logical start is visible"
+        );
+    });
+    long_field.update(vcx, |field, cx| field.move_to(long_len, cx));
+    paint(vcx);
+    long_field.read_with(vcx, |field, _| {
+        assert_eq!(
+            field.scroll.x,
+            gpui::Pixels::ZERO,
+            "the logical end returns to the right edge"
+        );
+    });
+}
+
+#[gpui::test]
+fn inherited_center_alignment_reaches_both_long_line_endpoints(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let text = "centered long text ".repeat(20);
+    let text_len = text.len();
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        CenterAlignedRawField(cx.new(|cx| {
+            let mut field = TextInput::new(window, cx);
+            field.set_text(text, cx);
+            field
+        }))
+    });
+    vcx.run_until_parked();
+    let field = view.read_with(vcx, |view, _| view.0.clone());
+    focus(&field, vcx);
+    field.update(vcx, |field, cx| field.move_to(0, cx));
+    paint(vcx);
+    field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("centered text was laid out");
+        assert_eq!(layout.text_align, gpui::TextAlign::Center);
+        assert!(
+            field.scroll.x < gpui::Pixels::ZERO,
+            "the logical start is reachable"
+        );
+        assert!(
+            field.caret_bounds().expect("start caret has bounds").left() >= layout.bounds.left()
+        );
+    });
+    field.update(vcx, |field, cx| field.move_to(text_len, cx));
+    paint(vcx);
+    field.read_with(vcx, |field, _| {
+        let layout = field.layout.as_ref().expect("centered text was laid out");
+        assert!(
+            field.scroll.x > gpui::Pixels::ZERO,
+            "the logical end is reachable"
+        );
+        assert!(
+            field.caret_bounds().expect("end caret has bounds").right() <= layout.bounds.right()
+        );
+    });
+}
+
+#[gpui::test]
+fn disabled_raw_editor_rejects_pointer_focus_without_an_input_shell(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        RawField(cx.new(|cx| {
+            let mut field = TextInput::new(window, cx);
+            field.set_text("Locked caller document", cx);
+            field.set_disabled(true, cx);
+            field
+        }))
+    });
+    vcx.run_until_parked();
+    let field = view.read_with(vcx, |view, _| view.0.clone());
+    let bounds = field.read_with(vcx, |field, _| field.layout.as_ref().unwrap().bounds);
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, cx| window.focused(cx)).is_none());
+    assert_eq!(
+        field.read_with(vcx, |field, _| field.text().to_owned()),
+        "Locked caller document"
+    );
+    field.update(vcx, |field, cx| field.set_disabled(false, cx));
+    vcx.run_until_parked();
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, cx| window.focused(cx)).is_some());
+    field.update(vcx, |field, cx| field.set_disabled(true, cx));
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, cx| window.focused(cx)).is_none());
+}
+
+#[gpui::test]
+fn disabling_a_focused_raw_editor_rejects_its_pending_submit_action(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    let submits = Rc::new(Cell::new(0));
+    let counted = submits.clone();
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        let field = cx.new(|cx| TextInput::new(window, cx));
+        cx.subscribe(&field, move |_, _, event, _| {
+            if matches!(event, super::super::InputEvent::Submit) {
+                counted.set(counted.get() + 1);
+            }
+        })
+        .detach();
+        RawField(field)
+    });
+    vcx.run_until_parked();
+    let field = view.read_with(vcx, |view, _| view.0.clone());
+    let bounds = field.read_with(vcx, |field, _| field.layout.as_ref().unwrap().bounds);
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.dispatch_action(Box::new(super::super::actions::Enter), cx));
+    vcx.update(|window, cx| window.dispatch_action(Box::new(super::super::actions::Submit), cx));
+    assert_eq!(
+        submits.get(),
+        2,
+        "enabled editor calibrates the real action route"
+    );
+    vcx.update(|window, cx| {
+        field.update(cx, |field, cx| field.set_disabled(true, cx));
+        window.dispatch_action(Box::new(super::super::actions::Enter), cx);
+        window.dispatch_action(Box::new(super::super::actions::Submit), cx);
+    });
+    assert_eq!(
+        submits.get(),
+        2,
+        "disabled state must reject an action before the next repaint"
+    );
+}
 
 impl Render for Fields {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -91,387 +473,5 @@ fn handler(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> PlatformInp
     })
 }
 
-#[gpui::test]
-fn input_configuration_is_per_field_and_updates_handler(cx: &mut TestAppContext) {
-    let (fields, _, cx) = open(cx);
-    let initial = gpui::TextInputConfiguration {
-        autocorrect: true,
-        autocapitalize: gpui::Autocapitalize::Words,
-        suggestions: true,
-        input_action: gpui::TextInputAction::Next,
-        ..Default::default()
-    };
-    fields[0].update(cx, |input, cx| {
-        input.set_input_configuration(initial.clone(), cx)
-    });
-    let mut first = handler(&fields[0], cx);
-    let mut second = handler(&fields[1], cx);
-    cx.update(|window, cx| {
-        assert_eq!(first.text_input_configuration(window, cx), initial);
-        assert_eq!(
-            second.text_input_configuration(window, cx),
-            gpui::TextInputConfiguration::default()
-        );
-    });
-    let updated = gpui::TextInputConfiguration {
-        autocorrect: false,
-        autocapitalize: gpui::Autocapitalize::None,
-        suggestions: false,
-        input_action: gpui::TextInputAction::Done,
-        ..Default::default()
-    };
-    fields[0].update(cx, |input, cx| {
-        input.set_input_configuration(updated.clone(), cx)
-    });
-    cx.update(|window, cx| assert_eq!(first.text_input_configuration(window, cx), updated));
-    let configured = cx.update(|window, cx| {
-        cx.new(|cx| TextInput::new(window, cx).input_configuration(initial.clone()))
-    });
-    let mut configured_handler = handler(&configured, cx);
-    cx.update(|window, cx| {
-        assert_eq!(
-            configured_handler.text_input_configuration(window, cx),
-            initial
-        )
-    });
-}
-
-#[gpui::test]
-fn owner_probe_blur_finalizes_composition_before_reentry(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    let a = &fields[0];
-    let b = &fields[1];
-    focus(b, cx);
-    let mut b_handler = handler(b, cx);
-    let before = probe.query(&mut b_handler).expect("focused B owner");
-    b_handler.replace_and_mark_text_in_range(None, "나", Some(1..1));
-    assert_eq!(b_handler.marked_text_range(), Some(0..1));
-
-    focus(a, cx);
-    assert_eq!(b.read_with(cx, |input, _| input.text().to_owned()), "나");
-    assert_eq!(b_handler.marked_text_range(), None);
-    assert!(b.read_with(cx, |input, _| input.composing.is_none()));
-    assert!(b.read_with(cx, |input, _| input.history.can_undo()));
-    b_handler.unmark_text();
-    assert_eq!(b.read_with(cx, |input, _| input.text().to_owned()), "나");
-    let mut a_handler = handler(a, cx);
-    a_handler.replace_text_in_range(None, "A");
-
-    focus(b, cx);
-    let mut b_handler = handler(b, cx);
-    let after = probe.query(&mut b_handler).expect("refocused B owner");
-    assert_ne!(before.activation, after.activation);
-    b_handler.set_selected_text_range(1..1);
-    b_handler.replace_and_mark_text_in_range(None, "x", Some(1..1));
-    assert_eq!(b.read_with(cx, |input, _| input.text().to_owned()), "나x");
-    b_handler.replace_text_in_range(None, "x");
-    assert_eq!(b_handler.marked_text_range(), None);
-    assert_eq!(b.read_with(cx, |input, _| input.text().to_owned()), "나x");
-    assert_eq!(a.read_with(cx, |input, _| input.text().to_owned()), "A");
-}
-
-#[gpui::test]
-fn owner_probe_preserves_activation_across_paint_and_composition(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    let field = &fields[0];
-    focus(field, cx);
-    let mut candidate = handler(field, cx);
-    let first = probe
-        .query(&mut candidate)
-        .expect("real handler reports its entity");
-    assert_eq!(first.editor, field.entity_id());
-    assert_eq!(
-        first.window,
-        cx.update(|window, _| window.window_handle().window_id())
-    );
-    assert!(first.focused && !first.disabled);
-    assert!(first.activation > 0);
-
-    paint(cx);
-    let mut repainted = handler(field, cx);
-    assert_eq!(probe.query(&mut repainted), Some(first));
-    candidate.replace_and_mark_text_in_range(None, "한🦀", None);
-    paint(cx);
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "한🦀"
-    );
-    assert_eq!(probe.query(&mut candidate), Some(first));
-    candidate.replace_text_in_range(None, "한🦀");
-    paint(cx);
-    assert_eq!(candidate.marked_text_range(), None);
-    assert_eq!(probe.query(&mut candidate), Some(first));
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "한🦀"
-    );
-    assert!(
-        probe.owner.get().is_none(),
-        "paint reports outside the probe are ignored"
-    );
-}
-
-#[gpui::test]
-fn owner_probe_distinguishes_painted_focus_round_trip(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    focus(&fields[0], cx);
-    let mut a = handler(&fields[0], cx);
-    let before = probe.query(&mut a).unwrap();
-    focus(&fields[1], cx);
-    let mut b = handler(&fields[1], cx);
-    let other = probe.query(&mut b).unwrap();
-    let blurred = probe.query(&mut a).unwrap();
-    assert_ne!(other.editor, before.editor);
-    assert!(other.focused);
-    assert!(!blurred.focused);
-    assert!(blurred.activation > before.activation);
-    focus(&fields[0], cx);
-    let returned = probe.query(&mut a).unwrap();
-    assert_eq!(returned.editor, before.editor);
-    assert!(returned.focused);
-    assert!(returned.activation > blurred.activation);
-    assert!(!probe.query(&mut b).unwrap().focused);
-}
-
-#[gpui::test]
-fn owner_probe_tracks_disabled_changes_and_current_focus(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    focus(&fields[0], cx);
-    let mut a = handler(&fields[0], cx);
-    let initial = probe.query(&mut a).unwrap();
-    fields[0].update(cx, |input, cx| input.set_disabled(true, cx));
-    paint(cx);
-    let disabled = probe.query(&mut a).unwrap();
-    assert!(disabled.disabled);
-    assert!(disabled.activation > initial.activation);
-    fields[0].update(cx, |input, cx| input.set_disabled(true, cx));
-    paint(cx);
-    assert_eq!(probe.query(&mut a), Some(disabled));
-    fields[0].update(cx, |input, cx| input.set_disabled(false, cx));
-    paint(cx);
-    let enabled = probe.query(&mut a).unwrap();
-    assert!(!enabled.disabled);
-    assert!(enabled.activation > disabled.activation);
-
-    cx.update(|window, cx| {
-        let focus = fields[1].read(cx).focus.clone();
-        window.focus(&focus, cx);
-        let mut old_handler = ElementInputHandler::new(Bounds::default(), fields[0].clone());
-        probe.active.set(true);
-        assert!(gpui::InputHandler::accepts_text_input(
-            &mut old_handler,
-            window,
-            cx
-        ));
-        probe.active.set(false);
-        assert!(!probe.owner.take().unwrap().focused);
-    });
-}
-
-#[gpui::test]
-fn disabling_a_composing_input_finalizes_before_reentry(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    cx.update(|_, cx| super::super::bind_keys(cx));
-    let field = &fields[1];
-    focus(field, cx);
-    let mut input = handler(field, cx);
-    input.replace_and_mark_text_in_range(None, "나", Some(1..1));
-    assert_eq!(input.marked_text_range(), Some(0..1));
-    field.update(cx, |input, cx| input.set_disabled(true, cx));
-    assert_eq!(input.marked_text_range(), None);
-    assert!(field.read_with(cx, |input, _| input.composing.is_none()));
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "나"
-    );
-    assert!(probe.query(&mut input).unwrap().disabled);
-    input.replace_text_in_range(None, "ignored");
-    focus(&fields[0], cx);
-    field.update(cx, |input, cx| input.set_disabled(false, cx));
-    focus(field, cx);
-    cx.simulate_keystrokes("secondary-z");
-    assert_eq!(field.read_with(cx, |input, _| input.text().to_owned()), "");
-    cx.simulate_keystrokes("secondary-shift-z");
-    input.replace_text_in_range(None, "x");
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "나x"
-    );
-}
-
-#[gpui::test]
-fn disabling_composition_applies_input_limits_only_once(cx: &mut TestAppContext) {
-    let (fields, _, cx) = open(cx);
-    let field = &fields[0];
-    field.update(cx, |input, _| {
-        input.filter = Some(Rc::new(|ch: char| ch.is_ascii_digit()));
-        input.max_len = Some(1);
-    });
-    let changes = Rc::new(Cell::new(0));
-    let counted = changes.clone();
-    let _subscription = cx.update(|_, cx| {
-        cx.subscribe(field, move |_, event, _| {
-            if matches!(event, crate::forms::InputEvent::Changed) {
-                counted.set(counted.get() + 1);
-            }
-        })
-    });
-    focus(field, cx);
-    let mut input = handler(field, cx);
-    input.replace_and_mark_text_in_range(None, "a12", None);
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "a12"
-    );
-    field.update(cx, |input, cx| input.set_disabled(true, cx));
-    assert_eq!(field.read_with(cx, |input, _| input.text().to_owned()), "1");
-    assert_eq!(input.marked_text_range(), None);
-    assert_eq!(changes.get(), 1);
-    field.update(cx, |input, cx| input.set_disabled(true, cx));
-    input.unmark_text();
-    assert_eq!(changes.get(), 1);
-}
-
-#[gpui::test]
-fn owner_probe_is_opt_in_and_default_input_still_commits(cx: &mut TestAppContext) {
-    let (_, probe, cx) = open(cx);
-    let plain = cx.update(|window, cx| cx.new(|cx| TextInput::new(window, cx)));
-    let mut candidate = handler(&plain, cx);
-    assert_eq!(probe.query(&mut candidate), None);
-    candidate.replace_text_in_range(None, "123");
-    assert_eq!(
-        plain.read_with(cx, |input, _| input.text().to_owned()),
-        "123"
-    );
-    plain.update(cx, |input, cx| input.set_disabled(true, cx));
-    assert_eq!(probe.query(&mut candidate), None);
-    candidate.replace_text_in_range(None, "ignored");
-    assert_eq!(
-        plain.read_with(cx, |input, _| input.text().to_owned()),
-        "123"
-    );
-}
-
-#[gpui::test]
-fn owner_probe_empty_commit_clears_real_marked_text(cx: &mut TestAppContext) {
-    let (fields, probe, cx) = open(cx);
-    let field = &fields[0];
-    focus(field, cx);
-    let mut candidate = handler(field, cx);
-    let owner = probe.query(&mut candidate).expect("real handler identity");
-    candidate.replace_and_mark_text_in_range(None, "한", Some(1..1));
-    assert_eq!(
-        field.read_with(cx, |input, _| input.text().to_owned()),
-        "한"
-    );
-    assert!(candidate.marked_text_range().is_some());
-    // Companion production-helper test verifies action0 empty reaches this operation.
-    candidate.replace_text_in_range(None, "");
-    assert_eq!(field.read_with(cx, |input, _| input.text().to_owned()), "");
-    assert_eq!(candidate.marked_text_range(), None);
-    assert_eq!(probe.query(&mut candidate), Some(owner));
-}
-
-#[gpui::test]
-fn app_owner_reporter_tracks_multiple_instances_and_activation(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        Theme::init(cx);
-        Theme::update(cx, |theme| theme.reduced_motion = true);
-    });
-    let probe = Probe::default();
-    let reporter = probe.clone();
-    cx.update(|cx| {
-        super::set_input_owner_reporter(move |owner| reporter.report(owner), cx);
-    });
-    let (root, cx) = cx.add_window_view(|window, cx| {
-        Fields(
-            (0..2)
-                .map(|_| cx.new(|cx| TextInput::new(window, cx)))
-                .collect(),
-        )
-    });
-    let fields = root.read_with(cx, |root, _| root.0.clone());
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-
-    focus(&fields[1], cx);
-    let mut b = handler(&fields[1], cx);
-    let before = probe.query(&mut b).expect("focused global reporter owner");
-    let mut a = handler(&fields[0], cx);
-    let unfocused = probe
-        .query(&mut a)
-        .expect("unfocused global reporter owner");
-    assert_ne!(before.editor, unfocused.editor);
-    assert!(before.focused);
-    assert!(!unfocused.focused);
-    assert!(before.activation > unfocused.activation);
-
-    focus(&fields[0], cx);
-    let mut a = handler(&fields[0], cx);
-    let focused = probe
-        .query(&mut a)
-        .expect("refocused global reporter owner");
-    let mut b = handler(&fields[1], cx);
-    let blurred = probe.query(&mut b).expect("blurred global reporter owner");
-    assert!(focused.focused);
-    assert!(!blurred.focused);
-    assert!(focused.activation > unfocused.activation);
-    assert!(blurred.activation > before.activation);
-
-    paint(cx);
-    assert!(
-        probe.owner.get().is_none(),
-        "the global reporter runs only inside an ownership query"
-    );
-}
-
-#[gpui::test]
-fn instance_owner_observer_takes_precedence_over_app_reporter(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        Theme::init(cx);
-        Theme::update(cx, |theme| theme.reduced_motion = true);
-    });
-    let instance = Probe::default();
-    let global = Probe::default();
-    let reporter = global.clone();
-    cx.update(|cx| {
-        super::set_input_owner_reporter(move |owner| reporter.report(owner), cx);
-    });
-    let observer = instance.clone();
-    let (root, cx) = cx.add_window_view(move |window, cx| {
-        let first = {
-            let observer = observer.clone();
-            cx.new(|cx| {
-                TextInput::new(window, cx).input_owner_observer(move |owner| observer.report(owner))
-            })
-        };
-        Fields(vec![first, cx.new(|cx| TextInput::new(window, cx))])
-    });
-    let fields = root.read_with(cx, |root, _| root.0.clone());
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    focus(&fields[1], cx);
-
-    global.active.set(true);
-    let mut first = handler(&fields[0], cx);
-    let owned = instance
-        .query(&mut first)
-        .expect("the instance observer reports");
-    global.active.set(false);
-    assert_eq!(owned.editor, fields[0].entity_id());
-    assert!(global.owner.get().is_none(), "the app reporter did not run");
-
-    instance.active.set(true);
-    let second = fields[1].entity_id();
-    let mut second_handler = handler(&fields[1], cx);
-    let owned = global
-        .query(&mut second_handler)
-        .expect("the app reporter covers an instance without an observer");
-    instance.active.set(false);
-    assert_eq!(owned.editor, second);
-    assert!(owned.focused);
-    assert!(
-        instance.owner.get().is_none(),
-        "the instance observer did not run for another field"
-    );
-}
+#[path = "tests_owner_probe.rs"]
+mod owner_probe;

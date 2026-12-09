@@ -263,6 +263,9 @@ impl RenderOnce for Callout {
         let colors = &theme.colors;
         let tone = self.severity.color(colors);
         div()
+            .debug_selector(|| "callout-root".into())
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
@@ -274,18 +277,34 @@ impl RenderOnce for Callout {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
                     .gap_2()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tone)
                     .child(
-                        Icon::new(self.severity.icon())
-                            .size(IconSize::Sm)
-                            .color(tone),
+                        div().flex_none().child(
+                            Icon::new(self.severity.icon())
+                                .size(IconSize::Sm)
+                                .color(tone),
+                        ),
                     )
-                    .child(self.title),
+                    .child(
+                        div()
+                            .debug_selector(|| "callout-title".into())
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.title),
+                    ),
             )
-            .child(div().text_color(colors.fg).children(self.body))
+            .child(
+                div()
+                    .debug_selector(|| "callout-body".into())
+                    .min_w_0()
+                    .text_color(colors.fg)
+                    .children(self.body),
+            )
     }
 }
 

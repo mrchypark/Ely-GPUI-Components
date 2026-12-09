@@ -91,6 +91,7 @@ pub struct MailboxList {
     id: ElementId,
     sections: Vec<(SharedString, Vec<Mailbox>)>,
     open: Option<SharedString>,
+    disabled: bool,
     on_open: Option<OnValue>,
 }
 
@@ -100,6 +101,7 @@ impl MailboxList {
             id: id.into(),
             sections: Vec::new(),
             open: None,
+            disabled: false,
             on_open: None,
         }
     }
@@ -131,6 +133,12 @@ impl MailboxList {
     /// The box open now, by key.
     pub fn open(mut self, key: impl Into<SharedString>) -> Self {
         self.open = Some(key.into());
+        self
+    }
+
+    /// Keeps mailboxes readable without allowing selection or activation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -178,6 +186,7 @@ impl RenderOnce for MailboxList {
         div().debug_selector(|| "mailbox-list".into()).child(
             sections
                 .selected(self.open)
+                .disabled(self.disabled)
                 .on_select(open.clone())
                 .on_activate(open),
         )

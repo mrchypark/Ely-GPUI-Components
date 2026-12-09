@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    transparent_black,
+    prelude::*, transparent_black,
 };
 use smallvec::SmallVec;
 
@@ -58,9 +58,10 @@ impl ParentElement for WelcomeScreen {
 }
 
 impl RenderOnce for WelcomeScreen {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
+        let stack_heading = window.viewport_size().width < window.rem_size() * 30.;
         let words = match self.name {
             Some(name) => format!("{}, {name}", greeting(self.hour)),
             None => greeting(self.hour).to_string(),
@@ -68,6 +69,8 @@ impl RenderOnce for WelcomeScreen {
         div()
             .id(self.id)
             .size_full()
+            .min_w_0()
+            .max_w_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -78,16 +81,21 @@ impl RenderOnce for WelcomeScreen {
                 div()
                     .flex_none()
                     .w_full()
+                    .min_w_0()
+                    .max_w_full()
                     .max_w(theme.container_width(ContainerSize::Md))
                     .flex()
                     .flex_col()
                     .gap_6()
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .justify_center()
                             .gap_3()
+                            .when(stack_heading, |heading| heading.flex_col().gap_2())
                             .child(
                                 Icon::new(IconName::Sparkles)
                                     .size(IconSize::Lg)
@@ -95,10 +103,12 @@ impl RenderOnce for WelcomeScreen {
                             )
                             .child(
                                 div()
+                                    .flex_1()
                                     .min_w_0()
                                     .text_size(theme.text_size(TextSize::Xxl))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(colors.fg)
+                                    .whitespace_normal()
                                     .child(words),
                             ),
                     )
@@ -113,6 +123,7 @@ impl RenderOnce for WelcomeScreen {
 pub struct SuggestionChips {
     id: ElementId,
     prompts: Vec<(SharedString, IconName)>,
+    disabled: bool,
     on_pick: Pick,
 }
 
@@ -128,28 +139,57 @@ impl SuggestionChips {
                 .into_iter()
                 .map(|(text, icon)| (text.into(), icon))
                 .collect(),
+            disabled: false,
             on_pick: Rc::new(on_pick),
         }
+    }
+
+    /// Keeps prompt suggestions visible without allowing a prompt to be picked.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for SuggestionChips {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div().flex().flex_wrap().justify_center().gap_2().children(
-            self.prompts
-                .into_iter()
-                .enumerate()
-                .map(|(ix, (text, icon))| {
-                    let pick = self.on_pick.clone();
-                    Button::new((self.id.clone(), format!("prompt-{ix}")), text)
-                        .variant(ButtonVariant::Secondary)
-                        .icon(icon)
-                        .on_click(move |_, window, cx| {
-                            log::info!("starters: picked {ix}");
-                            pick(ix, window, cx)
-                        })
-                }),
-        )
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
+        let stack_chips = window.viewport_size().width < window.rem_size() * 30.;
+        div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .when(stack_chips, |chips| chips.flex_col())
+            .when(!stack_chips, |chips| chips.flex_wrap())
+            .justify_center()
+            .gap_2()
+            .children(
+                self.prompts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (text, icon))| {
+                        let pick = self.on_pick.clone();
+                        div()
+                            .min_w_0()
+                            .max_w_full()
+                            .when(stack_chips, |chip| chip.w_full())
+                            .when(!stack_chips, |chip| chip.flex_none())
+                            .child(
+                                Button::new((self.id.clone(), format!("prompt-{ix}")), text)
+                                    .variant(ButtonVariant::Secondary)
+                                    .full_width()
+                                    .icon(icon)
+                                    .disabled(disabled)
+                                    .on_click(move |_, window, cx| {
+                                        if !disabled {
+                                            log::info!("starters: picked {ix}");
+                                            pick(ix, window, cx)
+                                        }
+                                    }),
+                            )
+                    }),
+            )
     }
 }
 
@@ -248,12 +288,20 @@ impl CapabilityCards {
 }
 
 impl RenderOnce for CapabilityCards {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
+        let columns = if window.viewport_size().width < window.rem_size() * 48. {
+            1
+        } else {
+            3
+        };
         div()
             .grid()
-            .grid_cols(3)
+            .w_full()
+            .min_w_0()
+            .max_w_full()
+            .grid_cols(columns)
             .gap_3()
             .children(
                 self.cards
@@ -263,6 +311,9 @@ impl RenderOnce for CapabilityCards {
                         let pick = self.on_pick.clone();
                         div()
                             .id((self.id.clone(), format!("card-{ix}")))
+                            .w_full()
+                            .min_w_0()
+                            .max_w_full()
                             .p_3()
                             .rounded(theme.radius(Radius::Lg))
                             .border_1()
@@ -294,12 +345,18 @@ impl RenderOnce for CapabilityCards {
                             )
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
                                     .text_size(theme.text_size(TextSize::Sm))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(title),
                             )
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
                                     .mt_0p5()
                                     .text_size(theme.text_size(TextSize::Xs))
                                     .text_color(colors.fg_muted)

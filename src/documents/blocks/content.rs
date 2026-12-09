@@ -58,8 +58,9 @@ impl BlockEditor {
             .into_any_element(),
             BlockKind::Todo(done) => {
                 let (entity, done) = (cx.entity(), *done);
-                let check = Checkbox::new((id.clone(), format!("todo-{key}")), done).on_change(
-                    move |on, _, cx| {
+                let check = Checkbox::new((id.clone(), format!("todo-{key}")), done)
+                    .disabled(self.disabled)
+                    .on_change(move |on, _, cx| {
                         entity.update(cx, |editor, cx| {
                             if editor
                                 .kind_of(key)
@@ -68,8 +69,7 @@ impl BlockEditor {
                                 editor.set_kind(key, BlockKind::Todo(on), cx)
                             }
                         })
-                    },
-                );
+                    });
                 row(
                     check.into_any_element(),
                     self.field_view(block, 0, window, cx),
@@ -107,14 +107,19 @@ impl BlockEditor {
                 let chevron = div()
                     .id((id.clone(), format!("toggle-{key}")))
                     .flex_none()
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, _, cx| {
-                        entity.update(cx, |editor, cx| {
-                            if editor.kind_of(key) == Some(&BlockKind::Toggle(open)) {
-                                editor.set_kind(key, BlockKind::Toggle(!open), cx)
-                            }
-                        })
+                    .when(!self.disabled, |chevron| {
+                        chevron
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(move |_, _, cx| {
+                                entity.update(cx, |editor, cx| {
+                                    if editor.kind_of(key) == Some(&BlockKind::Toggle(open)) {
+                                        editor.set_kind(key, BlockKind::Toggle(!open), cx)
+                                    }
+                                })
+                            })
                     })
                     .child(Disclosure::new(
                         (id.clone(), format!("disclosure-{key}")),
@@ -152,7 +157,12 @@ impl BlockEditor {
                             .text_size(look.tiny)
                             .text_color(colors.fg_subtle)
                             .child("Code")
-                            .child(CopyButton::new((id.clone(), format!("copy-{key}")), text)),
+                            .when(!self.disabled, |header| {
+                                header.child(CopyButton::new(
+                                    (id.clone(), format!("copy-{key}")),
+                                    text,
+                                ))
+                            }),
                     )
                     .child(self.field_view(block, 0, window, cx))
                     .into_any_element()

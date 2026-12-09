@@ -12,10 +12,10 @@ use crate::{
     theme::ControlSize,
 };
 
-type OnMinutes = Rc<dyn Fn(&[u32], &mut Window, &mut App)>;
+type OnMinutes = Rc<dyn Fn(&[i64], &mut Window, &mut App)>;
 
-/// The reminders on offer, in minutes before an event, with their words.
-pub(crate) const OFFSETS: [(u32, &str); 9] = [
+/// The standard reminders on offer, in minutes before an event, with their words.
+pub(crate) const OFFSETS: [(i64, &str); 9] = [
     (0, "At the time"),
     (5, "5 minutes before"),
     (10, "10 minutes before"),
@@ -27,43 +27,53 @@ pub(crate) const OFFSETS: [(u32, &str); 9] = [
     (10080, "1 week before"),
 ];
 
-/// `minutes` sorted, each asserted to be on offer and to come once.
-fn checked(minutes: &[u32]) -> Vec<u32> {
+/// `minutes`, sorted and deduplicated.
+fn checked(minutes: &[i64]) -> Vec<i64> {
     let mut sorted = minutes.to_vec();
     sorted.sort_unstable();
-    for (ix, minute) in sorted.iter().enumerate() {
-        let offered = OFFSETS.iter().any(|(each, _)| each == minute);
-        assert!(offered, "no reminder {minute} minutes before is on offer");
-        assert!(
-            ix == 0 || sorted[ix - 1] != *minute,
-            "reminder {minute} twice"
-        );
-    }
+    sorted.dedup();
     sorted
+}
+
+fn reminder_words(minute: i64) -> String {
+    match minute {
+        0 => "At the time".into(),
+        1 => "1 minute before".into(),
+        -1 => "1 minute after".into(),
+        minute if minute > 0 => format!("{minute} minutes before"),
+        minute => format!("{} minutes after", minute.unsigned_abs()),
+    }
 }
 
 /// Reminders before an event: each picked from a list, with a way off. Add brings the nearest one not yet set.
 #[derive(IntoElement)]
 pub struct ReminderPicker {
     id: ElementId,
-    minutes: Vec<u32>,
+    minutes: Vec<i64>,
+    disabled: bool,
     on_change: Option<OnMinutes>,
 }
 
 impl ReminderPicker {
-    /// `minutes` before the event, each one of those on offer.
-    pub fn new(id: impl Into<ElementId>, minutes: impl IntoIterator<Item = u32>) -> Self {
-        let minutes: Vec<u32> = minutes.into_iter().collect();
+    /// `minutes` before or after the event.
+    pub fn new(id: impl Into<ElementId>, minutes: impl IntoIterator<Item = i64>) -> Self {
+        let minutes: Vec<i64> = minutes.into_iter().collect();
         Self {
             id: id.into(),
             minutes: checked(&minutes),
+            disabled: false,
             on_change: None,
         }
     }
 
-    /// Gets the minutes before after each change, soonest first.
-    pub fn on_change(mut self, handler: impl Fn(&[u32], &mut Window, &mut App) + 'static) -> Self {
+    /// Gets the minutes before or after each change, soonest first.
+    pub fn on_change(mut self, handler: impl Fn(&[i64], &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -71,24 +81,34 @@ impl ReminderPicker {
 impl RenderOnce for ReminderPicker {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let set: OnMinutes = {
-            let (id, on_change) = (self.id.clone(), self.on_change);
+            let (id, on_change, disabled) = (self.id.clone(), self.on_change, self.disabled);
             Rc::new(move |next, window, cx| {
                 let next = checked(next);
                 log::info!("reminder picker {id:?}: {next:?}");
-                if let Some(on_change) = &on_change {
+                if !disabled && let Some(on_change) = &on_change {
                     on_change(&next, window, cx);
                 }
             })
         };
+        let disabled = self.disabled;
         let minutes = Rc::new(self.minutes);
         let rows = minutes.iter().enumerate().map(|(ix, minute)| {
+            let minute = *minute;
             let choices = OFFSETS
                 .iter()
-                .filter(|(each, _)| each == minute || !minutes.contains(each))
-                .map(|(each, words)| Choice::new(each.to_string(), *words));
+                .all(|(each, _)| *each != minute)
+                .then_some(Choice::new(minute.to_string(), reminder_words(minute)))
+                .into_iter()
+                .chain(
+                    OFFSETS
+                        .iter()
+                        .filter(|(each, _)| *each == minute || !minutes.contains(each))
+                        .map(|(each, words)| Choice::new(each.to_string(), *words)),
+                );
             let (change, remove) = (set.clone(), set.clone());
             let (changing, removing) = (minutes.clone(), minutes.clone());
             div()
+                .debug_selector(move || format!("calendar-reminder-{minute}"))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -97,8 +117,9 @@ impl RenderOnce for ReminderPicker {
                         Select::new((self.id.clone(), format!("offset-{minute}")), choices)
                             .size(ControlSize::Sm)
                             .selected(minute.to_string())
+                            .disabled(disabled)
                             .on_change(move |value: &SharedString, window, cx| {
-                                let picked: u32 = value.parse().expect("an offset is a count");
+                                let picked: i64 = value.parse().expect("an offset is a count");
                                 let mut next = changing.to_vec();
                                 next[ix] = picked;
                                 change(&next, window, cx)
@@ -110,8 +131,9 @@ impl RenderOnce for ReminderPicker {
                         .variant(ButtonVariant::Ghost)
                         .size(ControlSize::Sm)
                         .tooltip("Remove reminder")
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| {
-                            let next: Vec<u32> = removing
+                            let next: Vec<i64> = removing
                                 .iter()
                                 .copied()
                                 .filter(|each| each != &removing[ix])
@@ -130,7 +152,7 @@ impl RenderOnce for ReminderPicker {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .icon(IconName::Plus)
-                .disabled(spare.is_none())
+                .disabled(disabled || spare.is_none())
                 .on_click(move |_, window, cx| {
                     let mut next = minutes.to_vec();
                     next.push(spare.expect("Add waits for a reminder not yet set"));
@@ -152,19 +174,10 @@ mod tests {
     use super::checked;
 
     #[test]
-    fn reminders_sort_soonest_first() {
-        assert_eq!(checked(&[1440, 10, 0]), [0, 10, 1440]);
-    }
-
-    #[test]
-    #[should_panic(expected = "no reminder 7 minutes before is on offer")]
-    fn a_reminder_is_one_on_offer() {
-        checked(&[7]);
-    }
-
-    #[test]
-    #[should_panic(expected = "reminder 10 twice")]
-    fn a_reminder_comes_once() {
-        checked(&[10, 10]);
+    fn reminders_sort_and_deduplicate_signed_offsets() {
+        assert_eq!(
+            checked(&[1440, -1, 10, 0, i64::MAX, -1]),
+            [-1, 0, 10, 1440, i64::MAX]
+        );
     }
 }

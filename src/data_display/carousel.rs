@@ -180,15 +180,16 @@ impl RenderOnce for Carousel {
         // A finger needs room to land, so the arrow keeps a 48 pixel hit area in touch mode.
         let hit = theme.touch_minimum(button.to_pixels(window.rem_size()));
         let dot = theme.status_dot();
-        let arrow = |name: &'static str, icon: IconName, delta: isize| {
+        let touch = theme.touch_mode;
+        let arrow = |name: &'static str, icon: IconName, delta: isize, overlay: bool| {
             let step = step.clone();
             theme.touch_target(
                 div()
                     .id((self.id.clone(), name))
                     .debug_selector(move || format!("carousel-arrow-{name}"))
-                    .absolute()
-                    .top(relative(0.5))
-                    .mt(hit * -0.5)
+                    .when(overlay, |arrow| {
+                        arrow.absolute().top(relative(0.5)).mt(hit * -0.5)
+                    })
                     .flex()
                     .items_center()
                     .justify_center()
@@ -215,13 +216,12 @@ impl RenderOnce for Carousel {
         let keys = step.clone();
         let viewport = div()
             .id((self.id.clone(), "viewport"))
+            .debug_selector(|| "carousel-viewport".into())
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .border_1()
-            .border_color(gpui::transparent_black())
             .track_focus(&focus)
             .focus_ring(cx)
             .when(count > 1, |viewport| {
@@ -237,6 +237,7 @@ impl RenderOnce for Carousel {
             })
             .children(self.slides.into_iter().enumerate().map(|(ix, slide)| {
                 div()
+                    .debug_selector(|| format!("carousel-slide-{ix}"))
                     .absolute()
                     .top_0()
                     .bottom_0()
@@ -244,10 +245,10 @@ impl RenderOnce for Carousel {
                     .left(relative(offset(ix, place, count)))
                     .child(slide)
             }))
-            .when(count > 1, |viewport| {
+            .when(count > 1 && !touch, |viewport| {
                 viewport
-                    .child(arrow("back", IconName::ChevronLeft, -1).left_3())
-                    .child(arrow("next", IconName::ChevronRight, 1).right_3())
+                    .child(arrow("back", IconName::ChevronLeft, -1, true).left_3())
+                    .child(arrow("next", IconName::ChevronRight, 1, true).right_3())
             });
         let dots: Vec<_> = (0..count)
             .map(|ix| {
@@ -270,7 +271,7 @@ impl RenderOnce for Carousel {
             .collect();
         let hover = deck.clone();
         self.base
-            .id(self.id)
+            .id(self.id.clone())
             .flex()
             .flex_col()
             .gap_2()
@@ -285,6 +286,16 @@ impl RenderOnce for Carousel {
                     })
             })
             .child(viewport)
+            .when(count > 1 && touch, |carousel| {
+                carousel.child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .gap(theme.touch_spacing())
+                        .child(arrow("back", IconName::ChevronLeft, -1, false))
+                        .child(arrow("next", IconName::ChevronRight, 1, false)),
+                )
+            })
             .when(count > 1, |carousel| {
                 carousel.child(div().flex().justify_center().gap_1p5().children(dots))
             })

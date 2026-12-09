@@ -62,9 +62,34 @@ fn drag(
 #[gpui::test]
 fn a_card_dragged_to_another_column_lands_where_it_is_let_go(cx: &mut TestAppContext) {
     let (host, cx) = desk(board, cx);
-    let from = cx.debug_bounds("card a").expect("card a draws").center();
+    let card = cx.debug_bounds("card a").expect("card a draws");
     let lane = cx.debug_bounds("column doing").expect("the column draws");
-    drag(from, point(lane.center().x, lane.bottom() - px(8.0)), cx);
+    let root = cx.debug_bounds("kanban-board").expect("the board draws");
+    let from = card.center();
+    let to = point(lane.center().x, lane.bottom() - px(8.0));
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for step in 1..=6 {
+        let share = step as f32 / 6.0;
+        let at = point(
+            from.x + (to.x - from.x) * share,
+            from.y + (to.y - from.y) * share,
+        );
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        settle(cx);
+        if step == 1 {
+            assert!(
+                cx.update(|_, cx| cx.has_active_drag()),
+                "card drag did not start after crossing its threshold; board={root:?}, card={card:?}, column={lane:?}, start={from:?}, pointer={at:?}"
+            );
+        }
+    }
+    assert!(
+        cx.update(|_, cx| cx.has_active_drag()),
+        "card drag ended before mouse up; board={root:?}, card={card:?}, column={lane:?}, start={from:?}, pointer={to:?}"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(cx);
     assert_eq!(
         heard(&host, cx),
         ["move a doing 1"],

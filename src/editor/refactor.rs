@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::{
+    buttons::{ButtonVariant, IconButton},
     forms::{Enter, Input, TextInput},
     menus::{Menu, MenuItem, OverflowMenu},
     primitives::IconName,
@@ -50,6 +51,7 @@ type OnAction = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub struct CodeActionMenu {
     id: ElementId,
     actions: Vec<CodeAction>,
+    disabled: bool,
     on_pick: Option<OnAction>,
 }
 
@@ -58,8 +60,14 @@ impl CodeActionMenu {
         Self {
             id: id.into(),
             actions: actions.into_iter().collect(),
+            disabled: false,
             on_pick: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Gets the chosen action's place among the actions given.
@@ -95,7 +103,7 @@ impl RenderOnce for CodeActionMenu {
                 } else {
                     item
                 };
-                item.on_click(move |window, cx| {
+                item.disabled(self.disabled).on_click(move |window, cx| {
                     log::info!("code action: {ix}");
                     if let Some(pick) = &pick {
                         pick(ix, window, cx);
@@ -104,9 +112,18 @@ impl RenderOnce for CodeActionMenu {
             });
             menu.group(title, items)
         });
-        OverflowMenu::new(self.id, menu)
-            .icon(IconName::Lightbulb)
-            .tooltip("Show code actions")
+        if self.disabled {
+            IconButton::new((self.id, "button"), IconName::Lightbulb)
+                .variant(ButtonVariant::Ghost)
+                .tooltip("Show code actions")
+                .disabled(true)
+                .into_any_element()
+        } else {
+            OverflowMenu::new(self.id, menu)
+                .icon(IconName::Lightbulb)
+                .tooltip("Show code actions")
+                .into_any_element()
+        }
     }
 }
 

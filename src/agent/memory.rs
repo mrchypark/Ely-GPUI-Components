@@ -6,11 +6,11 @@ use gpui::{
 };
 use jiff::Timestamp;
 
-use super::line::{OnText, send_line};
+use super::line::OnText;
 use crate::{
     buttons::{Button, ButtonVariant, IconButton},
     data_display::{Timeline, TimelineItem, Tone},
-    forms::{Pick, TextInput},
+    forms::{Enter, Input, Pick, TextInput},
     primitives::IconName,
     theme::{ActiveTheme, ControlSize, TextSize},
     typography::{RelativeTime, format::plural},
@@ -27,14 +27,61 @@ pub struct Memory {
 
 type OnForget = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
+fn send_memory(field: &Entity<TextInput>, on_send: &OnText, window: &mut Window, cx: &mut App) {
+    let text = field.read(cx).text().trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    log::info!("memory: sent {} characters", text.len());
+    on_send(&text, window, cx);
+    field.update(cx, |input, cx| input.set_text("", cx));
+}
+
+/// A memory field and its visible add control. Disabled panels keep both readable but inert.
+fn memory_line(
+    field: &Entity<TextInput>,
+    id: ElementId,
+    on_send: OnText,
+    disabled: bool,
+    cx: &App,
+) -> gpui::Div {
+    let ready = !disabled && !field.read(cx).text().trim().is_empty();
+    let (typed, pressed, enter) = (field.clone(), field.clone(), on_send.clone());
+    let input = div().flex_1().min_w_0().child(Input::new(field));
+    let input = if disabled {
+        input
+    } else {
+        input.capture_action(move |_: &Enter, window, cx| {
+            cx.stop_propagation();
+            send_memory(&typed, &enter, window, cx)
+        })
+    };
+    let button = Button::new((id, "add"), "Remember")
+        .variant(ButtonVariant::Secondary)
+        .disabled(!ready);
+    let button = if disabled {
+        button
+    } else {
+        button.on_click(move |_, window, cx| send_memory(&pressed, &on_send, window, cx))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(input)
+        .child(button)
+}
+
 /// What an agent keeps between conversations: a field to add a memory, then each one with where it came from, when, and a way to forget it.
 #[derive(IntoElement)]
 pub struct MemoryPanel {
     id: ElementId,
     field: Entity<TextInput>,
     memories: Vec<Memory>,
+    time_labels: Option<Vec<Option<SharedString>>>,
     on_add: Option<OnText>,
     on_forget: Option<OnForget>,
+    disabled: Option<bool>,
 }
 
 impl MemoryPanel {
@@ -48,14 +95,22 @@ impl MemoryPanel {
             id: id.into(),
             field: field.clone(),
             memories: memories.into_iter().collect(),
+            time_labels: None,
             on_add: None,
             on_forget: None,
+            disabled: None,
         }
     }
 
     /// Gets the words to keep; the field empties after.
     pub fn on_add(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_add = Some(Rc::new(handler));
+        self
+    }
+
+    /// Uses caller-provided memory times instead of deriving relative time from a timestamp.
+    pub fn time_labels(mut self, labels: impl IntoIterator<Item = Option<SharedString>>) -> Self {
+        self.time_labels = Some(labels.into_iter().collect());
         self
     }
 
@@ -67,22 +122,33 @@ impl MemoryPanel {
         self.on_forget = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the memory text visible while preventing additions and removals.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
+    }
 }
 
 impl RenderOnce for MemoryPanel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let count = self.memories.len();
+        let disabled = self
+            .disabled
+            .unwrap_or_else(|| self.field.read(cx).is_disabled());
+        if let Some(disabled) = self.disabled
+            && self.field.read(cx).is_disabled() != disabled
+        {
+            self.field
+                .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
         let theme = cx.theme();
         let colors = theme.colors.clone();
-        let count = self.memories.len();
-        let adding = self.on_add.map(|add| {
-            send_line(
-                &self.field,
-                Button::new((self.id.clone(), "add"), "Remember").variant(ButtonVariant::Secondary),
-                add,
-                "memory",
-                cx,
-            )
-        });
+        let adding = self
+            .on_add
+            .map(|add| memory_line(&self.field, self.id.clone(), add, disabled, cx));
+        let time_labels = self.time_labels;
+        let memory_id = self.id.clone();
         div()
             .flex()
             .flex_col()
@@ -105,20 +171,28 @@ impl RenderOnce for MemoryPanel {
             .when(count == 0, |panel| {
                 panel.child(div().text_color(colors.fg_subtle).child("Nothing kept yet"))
             })
-            .children(self.memories.into_iter().map(|memory| {
+            .children(self.memories.into_iter().enumerate().map(|(ix, memory)| {
+                let time = time_labels
+                    .as_ref()
+                    .map(|labels| labels.get(ix).cloned().flatten());
                 let forget = self.on_forget.clone().map(|forget| {
                     let key = memory.key.clone();
-                    IconButton::new(
-                        (self.id.clone(), format!("forget-{}", memory.key)),
+                    let button = IconButton::new(
+                        (memory_id.clone(), format!("forget-{}", memory.key)),
                         IconName::Trash2,
                     )
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip("Forget")
-                    .on_click(move |_, window, cx| {
-                        log::info!("memory: forget {key}");
-                        forget(&key, window, cx)
-                    })
+                    .disabled(disabled);
+                    if disabled {
+                        button
+                    } else {
+                        button.on_click(move |_, window, cx| {
+                            log::info!("memory: forget {key}");
+                            forget(&key, window, cx)
+                        })
+                    }
                 });
                 div()
                     .flex()
@@ -140,11 +214,23 @@ impl RenderOnce for MemoryPanel {
                                     .gap_x_1()
                                     .text_size(theme.text_size(TextSize::Xs))
                                     .text_color(colors.fg_subtle)
-                                    .children(memory.source.map(|source| format!("{source} ·")))
-                                    .child(RelativeTime::new(
-                                        (self.id.clone(), format!("when-{}", memory.key)),
-                                        memory.at,
-                                    )),
+                                    .children(memory.source.map(|source| match time {
+                                        Some(None) => source.to_string(),
+                                        _ => format!("{source} ·"),
+                                    }))
+                                    .children(match time {
+                                        Some(Some(label)) => {
+                                            Some(div().child(label).into_any_element())
+                                        }
+                                        Some(None) => None,
+                                        None => Some(
+                                            RelativeTime::new(
+                                                (memory_id.clone(), format!("when-{}", memory.key)),
+                                                memory.at,
+                                            )
+                                            .into_any_element(),
+                                        ),
+                                    }),
                             ),
                     )
                     .children(forget.map(|button| div().flex_none().child(button)))
@@ -166,8 +252,10 @@ pub struct Checkpoint {
 pub struct CheckpointList {
     id: ElementId,
     checkpoints: Vec<Checkpoint>,
+    time_labels: Option<Vec<Option<SharedString>>>,
     current: Option<usize>,
     on_rewind: Option<Pick>,
+    disabled: bool,
 }
 
 impl CheckpointList {
@@ -177,20 +265,44 @@ impl CheckpointList {
         checkpoints: impl IntoIterator<Item = Checkpoint>,
         current: usize,
     ) -> Self {
+        Self::with_current(id, checkpoints, Some(current))
+    }
+
+    /// `checkpoints` are oldest first; a missing current checkpoint stays unmarked.
+    pub fn with_current(
+        id: impl Into<ElementId>,
+        checkpoints: impl IntoIterator<Item = Checkpoint>,
+        current: Option<usize>,
+    ) -> Self {
         let checkpoints: Vec<Checkpoint> = checkpoints.into_iter().collect();
-        let held = current < checkpoints.len();
-        if !held {
+        let held = current.filter(|current| *current < checkpoints.len());
+        if current.is_some() && held.is_none() {
             log::error!(
-                "checkpoints: checkpoint {current} of {}; none current",
+                "checkpoints: checkpoint {:?} of {}; none current",
+                current,
                 checkpoints.len()
             );
         }
         Self {
             id: id.into(),
             checkpoints,
-            current: held.then_some(current),
+            time_labels: None,
+            current: held,
             on_rewind: None,
+            disabled: false,
         }
+    }
+
+    /// Uses caller-provided checkpoint times instead of deriving relative time from a timestamp.
+    pub fn time_labels(mut self, labels: impl IntoIterator<Item = Option<SharedString>>) -> Self {
+        self.time_labels = Some(labels.into_iter().collect());
+        self
+    }
+
+    /// Keeps checkpoint history visible without allowing a rewind.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Gets the index of the checkpoint to go back to.
@@ -204,6 +316,8 @@ impl RenderOnce for CheckpointList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let current = self.current;
+        let disabled = self.disabled;
+        let time_labels = self.time_labels;
         let items: Vec<(usize, Checkpoint)> =
             self.checkpoints.into_iter().enumerate().rev().collect();
         items
@@ -215,31 +329,45 @@ impl RenderOnce for CheckpointList {
                     .filter(|_| current != Some(ix))
                     .map(|rewind| {
                         Button::new((self.id.clone(), format!("rewind-{ix}")), "Rewind to here")
+                            .debug_selector(move || format!("checkpoint-rewind-{ix}"))
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
                             .icon(IconName::RotateCcw)
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 log::info!("checkpoints: rewind to {ix}");
                                 rewind(ix, window, cx)
                             })
                     });
-                let item = TimelineItem::new(point.label)
-                    .time(RelativeTime::new(
-                        (self.id.clone(), format!("when-{ix}")),
-                        point.at,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_x_2()
-                            .child(plural(point.files as u64, "file", "files"))
-                            .when(current == Some(ix), |meta| {
-                                meta.child(div().text_color(colors.accent).child("Here now"))
-                            })
-                            .children(rewind),
-                    );
+                let mut item = TimelineItem::new(point.label);
+                match time_labels
+                    .as_ref()
+                    .map(|labels| labels.get(ix).cloned().flatten())
+                {
+                    Some(Some(label)) => item = item.time(div().child(label)),
+                    Some(None) => {}
+                    None => {
+                        item = item.time(RelativeTime::new(
+                            (self.id.clone(), format!("when-{ix}")),
+                            point.at,
+                        ));
+                    }
+                }
+                let item = item.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_2()
+                        .child(plural(point.files as u64, "file", "files"))
+                        .when(current == Some(ix), |meta| {
+                            meta.child(div().text_color(colors.accent).child("Here now"))
+                        })
+                        .children(rewind),
+                );
                 timeline.item(if current == Some(ix) {
                     item.tone(Tone::Accent)
                 } else {

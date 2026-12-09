@@ -250,6 +250,7 @@ impl RenderOnce for ErrorView {
 #[derive(IntoElement)]
 pub struct ErrorBoundary {
     id: ElementId,
+    disabled: bool,
     content: anyhow::Result<AnyElement>,
     on_retry: Option<Run>,
 }
@@ -259,12 +260,20 @@ impl ErrorBoundary {
         Self {
             id: id.into(),
             content: content.map(IntoElement::into_any_element),
+            disabled: false,
             on_retry: None,
         }
     }
 
     pub fn on_retry(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_retry = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl ErrorBoundary {
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -287,7 +296,9 @@ impl RenderOnce for ErrorBoundary {
             .detail(chain)
             .when_some(self.on_retry, |view, run| {
                 view.action(
-                    Button::new(retry, "Try again").on_click(move |_, window, cx| run(window, cx)),
+                    Button::new(retry, "Try again")
+                        .disabled(self.disabled)
+                        .on_click(move |_, window, cx| run(window, cx)),
                 )
             })
             .into_any_element()

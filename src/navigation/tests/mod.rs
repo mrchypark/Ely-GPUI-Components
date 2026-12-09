@@ -111,27 +111,19 @@ fn the_wizard_walks_forward_back_and_finishes(cx: &mut TestAppContext) {
         step: 0,
         done: false,
     });
-    cx.update(|window, cx| window.focus_next(cx));
-    press("enter", cx);
+    let next = cx.debug_bounds("wizard-next-flow").expect("Next draws");
+    cx.simulate_click(next.center(), gpui::Modifiers::none());
     assert_eq!(view.read_with(cx, |view, _| view.step), 1);
-    cx.update(|window, cx| {
-        window.blur(cx);
-        window.focus_next(cx);
-        window.focus_next(cx);
-    });
-    press("enter", cx);
+    let back = cx.debug_bounds("wizard-back-flow").expect("Back draws");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
     assert_eq!(view.read_with(cx, |view, _| view.step), 0);
     view.update(cx, |view, cx| {
         view.step = 2;
         cx.notify();
     });
-    cx.update(|window, cx| {
-        window.blur(cx);
-        for _ in 0..4 {
-            window.focus_next(cx);
-        }
-    });
-    press("enter", cx);
+    cx.run_until_parked();
+    let finish = cx.debug_bounds("wizard-next-flow").expect("Finish draws");
+    cx.simulate_click(finish.center(), gpui::Modifiers::none());
     assert!(view.read_with(cx, |view, _| view.done));
 }
 

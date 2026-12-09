@@ -4,13 +4,13 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
     Context, IntoElement, Modifiers, MouseButton, ParentElement, Pixels, Render, Styled,
-    TestAppContext, VisualTestContext, Window, px,
+    TestAppContext, VisualTestContext, Window, px, rems,
 };
 
 use super::Carousel;
 use crate::{primitives::Measure, theme::Theme};
 
-/// A three-slide carousel, 200 wide, that reports where each slide sits.
+/// A three-slide carousel, 200 wide and 15rem tall, that reports where each slide sits.
 struct Deck(Rc<RefCell<[Pixels; 3]>>);
 
 impl Render for Deck {
@@ -24,7 +24,7 @@ impl Render for Deck {
         });
         Carousel::new("deck")
             .w(px(200.0))
-            .h(px(100.0))
+            .h(rems(15.))
             .children(slides)
     }
 }
@@ -58,13 +58,16 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
-/// The slide in view: the one at the viewport's left edge, inside its border.
+/// The slide in view: the one at the active viewport's left edge.
 fn front(places: &Rc<RefCell<[Pixels; 3]>>) -> Option<usize> {
-    places.borrow().iter().position(|x| *x == px(1.0))
+    places.borrow().iter().position(|x| *x == px(0.0))
 }
 
 /// A deck on a phone: touch mode on, motion stilled so the slide lands at once.
-fn deck(cx: &mut TestAppContext) -> (Rc<RefCell<[Pixels; 3]>>, &mut VisualTestContext) {
+fn deck_at_rem(
+    rem: f32,
+    cx: &mut TestAppContext,
+) -> (Rc<RefCell<[Pixels; 3]>>, &mut VisualTestContext) {
     cx.update(|cx| {
         Theme::init(cx);
         Theme::update(cx, |theme| {
@@ -74,9 +77,16 @@ fn deck(cx: &mut TestAppContext) -> (Rc<RefCell<[Pixels; 3]>>, &mut VisualTestCo
     });
     let places = Rc::new(RefCell::new([Pixels::ZERO; 3]));
     let seen = places.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Deck(seen));
+    let (_, cx) = cx.add_window_view(move |window, _| {
+        window.set_rem_size(px(rem));
+        Deck(seen)
+    });
     settle(cx);
     (places, cx)
+}
+
+fn deck(cx: &mut TestAppContext) -> (Rc<RefCell<[Pixels; 3]>>, &mut VisualTestContext) {
+    deck_at_rem(16.0, cx)
 }
 
 fn autoplay_deck(
@@ -119,16 +129,42 @@ fn a_carousel_arrow_keeps_a_48_pixel_hit_area_on_touch(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_tap_on_the_next_arrow_turns_the_carousel(cx: &mut TestAppContext) {
-    let (places, cx) = deck(cx);
-    assert_eq!(front(&places), Some(0), "the first slide shows");
-    let arrow = cx
-        .debug_bounds("carousel-arrow-next")
-        .expect("the next arrow");
-    cx.simulate_mouse_down(arrow.center(), MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(arrow.center(), MouseButton::Left, Modifiers::none());
-    settle(cx);
-    assert_eq!(front(&places), Some(1), "the tap turned it once");
+fn touch_arrows_flow_below_the_slide_and_the_next_arrow_turns_the_carousel(
+    cx: &mut TestAppContext,
+) {
+    for rem in [16.0, 16.0 * 53.0 / 17.0] {
+        let (places, cx) = deck_at_rem(rem, cx);
+        assert_eq!(
+            front(&places),
+            Some(0),
+            "the first slide shows at {rem}px/rem"
+        );
+        let viewport = cx
+            .debug_bounds("carousel-viewport")
+            .expect("the slide viewport");
+        let back = cx
+            .debug_bounds("carousel-arrow-back")
+            .expect("the back arrow");
+        let arrow = cx
+            .debug_bounds("carousel-arrow-next")
+            .expect("the next arrow");
+        assert!(
+            viewport.size.height > px(0.),
+            "the slide viewport must keep positive height at {rem}px/rem: {viewport:?}"
+        );
+        assert!(
+            back.top() >= viewport.bottom() && arrow.top() >= viewport.bottom(),
+            "touch arrows must occupy their own row below the slide at {rem}px/rem: viewport={viewport:?}, back={back:?}, next={arrow:?}"
+        );
+        cx.simulate_mouse_down(arrow.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(arrow.center(), MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert_eq!(
+            front(&places),
+            Some(1),
+            "the tap turned it once at {rem}px/rem"
+        );
+    }
 }
 
 #[gpui::test]

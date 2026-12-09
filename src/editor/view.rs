@@ -3,7 +3,8 @@ use std::ops::Range;
 use gpui::{
     AnyElement, Bounds, Context, ElementInputHandler, InteractiveElement, IntoElement,
     ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
-    Pixels, Render, Styled, StyledText, Window, canvas, div, fill, font, point, size, uniform_list,
+    Pixels, Render, Styled, StyledText, Window, canvas, div, fill, font, point,
+    prelude::FluentBuilder as _, size, uniform_list,
 };
 
 use super::{
@@ -73,6 +74,7 @@ impl CodeEditor {
             return None;
         }
         let x = self.scroll.0.borrow().base_handle.offset().x;
+        let interactive = !self.options.disabled;
         let rows = headers.into_iter().map(|line| {
             let text = self.buffer.line(line).to_string();
             let styles = syntax::colors(&text, cx);
@@ -83,19 +85,22 @@ impl CodeEditor {
                 .h(self.frame.line)
                 .flex()
                 .items_center()
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.hover))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    jump.update(cx, |editor, cx| {
-                        if line >= editor.buffer.lines() {
-                            return;
-                        }
-                        let at = editor.buffer.line_range(line).start + editor.buffer.indent(line);
-                        let cursor = at..at;
-                        editor.select([cursor], cx);
-                        editor.reveal(false, cx);
-                    });
+                .when(interactive, |row| {
+                    row.cursor_pointer()
+                        .hover(|style| style.bg(colors.hover))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            jump.update(cx, |editor, cx| {
+                                if editor.options.disabled || line >= editor.buffer.lines() {
+                                    return;
+                                }
+                                let at = editor.buffer.line_range(line).start
+                                    + editor.buffer.indent(line);
+                                let cursor = at..at;
+                                editor.select([cursor], cx);
+                                editor.reveal(false, cx);
+                            });
+                        })
                 })
                 .child(
                     div()
@@ -228,6 +233,9 @@ impl CodeEditor {
 
 impl Render for CodeEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.options.disabled && self.focus.is_focused(window) {
+            window.blur(cx);
+        }
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let mono_family = theme.mono_family.clone();
@@ -308,7 +316,7 @@ impl Render for CodeEditor {
         .size_full();
         let (top, focus, input) = (cx.entity(), self.focus.clone(), cx.entity());
         let unlock = cx.entity();
-        let banner = self.options.read_only.then(|| {
+        let banner = (self.options.read_only && !self.options.disabled).then(|| {
             ReadOnlyBanner::new(
                 ("read-only", cx.entity_id().as_u64()),
                 "This file is read-only.",
@@ -348,8 +356,9 @@ impl Render for CodeEditor {
             );
         let root = div()
             .id(("code-editor", cx.entity_id().as_u64()))
+            .debug_selector(|| "code-editor".into())
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
+            .when(!self.options.disabled, |root| root.track_focus(&self.focus))
             .size_full()
             .flex()
             .flex_col()
@@ -376,22 +385,24 @@ impl Render for CodeEditor {
                     .child(body)
                     .children(self.options.minimap.then(|| self.minimap_view(cx))),
             )
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, cx| {
-                        window.handle_input(
-                            &focus,
-                            ElementInputHandler::new(bounds, input.clone()),
-                            cx,
-                        );
-                    },
+            .when(!self.options.disabled, |root| {
+                root.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, cx| {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, input.clone()),
+                                cx,
+                            );
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
                 )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
+            });
         listen(root, cx)
     }
 }

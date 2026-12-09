@@ -2,7 +2,10 @@ use std::ops::Range;
 
 use gpui::{Bounds, Pixels, Point};
 
-use super::{TextInput, element::selection_rects};
+use super::{
+    TextInput,
+    element::{row_alignment_offset, selection_rects},
+};
 
 impl TextInput {
     /// The caret's box in window coordinates, once laid out.
@@ -46,6 +49,7 @@ impl TextInput {
             end,
             layout.line_height,
             layout.bounds.size.width,
+            layout.text_align,
         )
         .into_iter()
         .map(|rect| Bounds::new(rect.origin + layout.bounds.origin - self.scroll, rect.size))
@@ -62,7 +66,14 @@ impl TextInput {
         for (start, line) in layout.lines.iter() {
             if display <= start + line.len() {
                 let at = line.position_for_index(display - start, layout.line_height)?;
-                return Some(gpui::point(at.x, at.y + top));
+                let shift = row_alignment_offset(
+                    line,
+                    at.y,
+                    layout.line_height,
+                    layout.bounds.size.width,
+                    layout.text_align,
+                );
+                return Some(gpui::point(at.x + shift, at.y + top));
             }
             top += line.size(layout.line_height).height;
         }
@@ -85,7 +96,15 @@ impl TextInput {
         for (start, line) in layout.lines.iter() {
             let height = line.size(layout.line_height).height;
             if local.y < top + height {
-                let inside = gpui::point(local.x.max(Pixels::ZERO), local.y - top);
+                let row_y = local.y - top;
+                let shift = row_alignment_offset(
+                    line,
+                    row_y,
+                    layout.line_height,
+                    layout.bounds.size.width,
+                    layout.text_align,
+                );
+                let inside = gpui::point((local.x - shift).max(Pixels::ZERO), row_y);
                 let index = match line.closest_index_for_position(inside, layout.line_height) {
                     Ok(index) | Err(index) => index,
                 };

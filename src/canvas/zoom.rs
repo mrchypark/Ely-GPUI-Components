@@ -1,13 +1,16 @@
 use std::rc::Rc;
 
-use gpui::{App, ElementId, IntoElement, ParentElement, RenderOnce, Styled, Window, div};
+use gpui::{
+    App, ElementId, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
+    prelude::FluentBuilder,
+};
 
 use super::view::Viewport;
 use crate::{
     buttons::{Button, ButtonVariant, IconButton},
     forms::Run,
     primitives::IconName,
-    theme::ControlSize,
+    theme::{ActiveTheme, ControlSize},
 };
 
 type OnZoom = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -29,6 +32,7 @@ pub struct ZoomIndicator {
     id: ElementId,
     zoom: f32,
     on_zoom: Option<OnZoom>,
+    disabled: bool,
 }
 
 impl ZoomIndicator {
@@ -39,12 +43,18 @@ impl ZoomIndicator {
             id: id.into(),
             zoom,
             on_zoom: None,
+            disabled: false,
         }
     }
 
     /// Gets the zoom asked for, one on a press.
     pub fn on_zoom(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_zoom = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -56,6 +66,8 @@ impl RenderOnce for ZoomIndicator {
         Button::new(self.id, words)
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
+            .debug_selector(|| "whiteboard-zoom-level".into())
+            .disabled(self.disabled)
             .on_click(move |_, window, cx| {
                 log::info!("zoom indicator: back to 100%");
                 if let Some(on_zoom) = &on_zoom {
@@ -72,6 +84,7 @@ pub struct ZoomControls {
     zoom: f32,
     on_zoom: Option<OnZoom>,
     on_fit: Option<Run>,
+    disabled: bool,
 }
 
 impl ZoomControls {
@@ -81,6 +94,7 @@ impl ZoomControls {
             zoom,
             on_zoom: None,
             on_fit: None,
+            disabled: false,
         }
     }
 
@@ -94,11 +108,16 @@ impl ZoomControls {
         self.on_fit = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ZoomControls {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (id, zoom) = (self.id.clone(), self.zoom);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (id, zoom, disabled) = (self.id.clone(), self.zoom, self.disabled);
         let button = |inward: bool| {
             let next = stepped(zoom, inward);
             let on_zoom = self.on_zoom.clone();
@@ -109,8 +128,15 @@ impl RenderOnce for ZoomControls {
             IconButton::new((id.clone(), words), icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .debug_selector(move || {
+                    if inward {
+                        "whiteboard-zoom-in".into()
+                    } else {
+                        "whiteboard-zoom-out".into()
+                    }
+                })
                 .tooltip(words)
-                .disabled(next.is_none())
+                .disabled(disabled || next.is_none())
                 .on_click(move |_, window, cx| {
                     let next = next.expect("a step lies that way");
                     log::info!("zoom controls: {}%", (next * 100.0).round());
@@ -121,23 +147,33 @@ impl RenderOnce for ZoomControls {
         };
         let indicator = {
             let on_zoom = self.on_zoom.clone();
-            ZoomIndicator::new((id.clone(), "level"), zoom).on_zoom(move |zoom, window, cx| {
-                if let Some(on_zoom) = &on_zoom {
-                    on_zoom(zoom, window, cx);
-                }
-            })
+            ZoomIndicator::new((id.clone(), "level"), zoom)
+                .on_zoom(move |zoom, window, cx| {
+                    if let Some(on_zoom) = &on_zoom {
+                        on_zoom(zoom, window, cx);
+                    }
+                })
+                .disabled(disabled)
         };
         let fit = self.on_fit.map(|on_fit| {
             IconButton::new((id.clone(), "fit"), IconName::Maximize2)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .debug_selector(|| "whiteboard-zoom-fit".into())
                 .tooltip("Fit to screen")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| on_fit(window, cx))
         });
         div()
             .flex()
             .items_center()
             .gap_0p5()
+            .when(cx.theme().touch_mode, |controls| {
+                controls
+                    .w_full()
+                    .flex_wrap()
+                    .gap(cx.theme().touch_spacing())
+            })
             .child(button(false))
             .child(indicator)
             .child(button(true))

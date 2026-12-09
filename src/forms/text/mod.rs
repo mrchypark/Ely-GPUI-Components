@@ -1,3 +1,4 @@
+pub(crate) mod accessibility;
 mod actions;
 mod edit;
 mod element;
@@ -15,7 +16,7 @@ use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
     App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Pixels, Point, SharedString,
-    Subscription, Task, TextInputConfiguration, Window, WrappedLine,
+    Subscription, Task, TextAlign, TextInputConfiguration, Window, WrappedLine,
 };
 
 pub(crate) use actions::{
@@ -28,7 +29,7 @@ pub(crate) use edit::{from_utf16, to_utf16};
 pub use events::InputEvent;
 use events::{Filter, Highlighter};
 pub use highlight::Highlight;
-pub use owner::{TextInputOwner, set_input_owner_reporter};
+pub use owner::{TextInputOwner, focused_text_input_bounds, set_input_owner_reporter};
 
 pub(crate) type Fit = Rc<dyn Fn(&str, Range<usize>, &str) -> (String, usize)>;
 
@@ -37,6 +38,7 @@ pub(crate) struct Layout {
     pub lines: Rc<[(usize, WrappedLine)]>,
     pub bounds: Bounds<Pixels>,
     pub line_height: Pixels,
+    pub text_align: TextAlign,
     /// The lines show the placeholder, not content.
     pub placeholder: bool,
 }
@@ -65,9 +67,12 @@ pub struct TextInput {
     filter: Option<Filter>,
     fit: Option<Fit>,
     max_len: Option<usize>,
+    max_utf16: Option<usize>,
+    semantics: accessibility::Semantics,
     reveal_bounds: Option<Bounds<Pixels>>,
     highlighter: Option<Highlighter>,
     disabled: bool,
+    read_only: bool,
     history: History<Snapshot>,
     /// The selection the last edit replaced.
     edited_from: Range<usize>,
@@ -76,6 +81,7 @@ pub struct TextInput {
     pub(crate) layout: Option<Layout>,
     pub(crate) scroll: Point<Pixels>,
     selecting: bool,
+    touch_selection_origin: Option<Point<Pixels>>,
     caret_on: bool,
     /// Blink runs only while focused, or unseen carets redraw forever.
     focused: bool,
@@ -94,6 +100,7 @@ impl Focusable for TextInput {
 
 impl TextInput {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        owner::register_text_input(cx.weak_entity(), cx);
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.on_focus(&focus, window, |input, _, cx| {
@@ -105,7 +112,7 @@ impl TextInput {
             cx.on_blur(&focus, window, |input, window, cx| {
                 input.advance_owner_activation();
                 input.focused = false;
-                input.selecting = false;
+                input.finish_touch_selection();
                 gpui::EntityInputHandler::unmark_text(input, window, cx);
                 input._blink = None;
                 cx.emit(InputEvent::Blur);
@@ -132,15 +139,19 @@ impl TextInput {
             filter: None,
             fit: None,
             max_len: None,
+            max_utf16: None,
+            semantics: accessibility::Semantics::default(),
             reveal_bounds: None,
             highlighter: None,
             disabled: false,
+            read_only: false,
             history: History::default(),
             edited_from: 0..0,
             edits: 0,
             layout: None,
             scroll: Point::default(),
             selecting: false,
+            touch_selection_origin: None,
             caret_on: true,
             focused: false,
             blink_epoch: 0,
@@ -205,7 +216,47 @@ impl TextInput {
         self
     }
 
-    /// Colors spans of the text as it changes.
+    /// Sets HTML-compatible length limits without splitting a Unicode scalar.
+    pub fn set_max_utf16(&mut self, limit: Option<usize>, cx: &mut Context<Self>) {
+        if self.max_utf16 == limit {
+            return;
+        }
+        self.max_utf16 = limit;
+        if limit.is_some_and(|maximum| self.text.encode_utf16().count() > maximum) {
+            self.set_text(self.text.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Sets semantics on the text field itself without creating a second focus owner.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_accessibility(
+        &mut self,
+        identifier: SharedString,
+        description: SharedString,
+        required: bool,
+        invalid: bool,
+        role: Option<gpui::Role>,
+        tab_index: isize,
+        cx: &mut Context<Self>,
+    ) {
+        self.semantics = accessibility::Semantics {
+            identifier,
+            description,
+            required,
+            invalid,
+            disabled: self.disabled,
+            read_only: self.read_only,
+            role,
+        };
+        self.focus = self
+            .focus
+            .clone()
+            .tab_index(tab_index)
+            .tab_stop(!self.disabled && tab_index >= 0);
+        cx.notify();
+    }
+
     pub fn highlighter(
         mut self,
         highlight: impl Fn(&str, &App) -> Vec<(Range<usize>, Highlight)> + 'static,
@@ -239,6 +290,10 @@ impl TextInput {
 
     pub fn is_disabled(&self) -> bool {
         self.disabled
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn rows(&self) -> Option<(usize, usize)> {
@@ -338,13 +393,25 @@ impl TextInput {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if !self.disabled && disabled {
             self.finish_composition(cx);
+            self.finish_touch_selection();
         }
         if self.disabled != disabled {
             self.advance_owner_activation();
         }
         self.disabled = disabled;
+        self.semantics.disabled = disabled;
         self.focus = self.focus.clone().tab_stop(!disabled);
         cx.notify();
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if !self.read_only && read_only {
+            self.finish_composition(cx);
+        }
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            cx.notify();
+        }
     }
 
     /// Replaces all text and puts the caret at its end. Not an undo step.

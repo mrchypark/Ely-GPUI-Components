@@ -7,8 +7,11 @@ use jiff::{Timestamp, ToSpan};
 use super::{FileGrid, item::detail};
 use crate::{lists::DirEntry, primitives::FocusNext, theme::Theme};
 
+mod columns;
 mod explorer;
+mod explorer_header;
 mod find;
+mod raw_keys;
 mod stale;
 mod transfers;
 

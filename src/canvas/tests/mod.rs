@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render,
-    ScrollDelta, ScrollEvent, Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div,
-    point, px,
+    ScrollDelta, ScrollEvent, Styled, TestAppContext, TouchDragEvent, TouchPhase,
+    VisualTestContext, Window, div, point, px,
 };
 
 use super::{Frame, InfiniteCanvas, MiniMap, Tool, Viewport, ZoomControls};
@@ -128,6 +128,30 @@ fn a_drag_on_empty_space_pans(cx: &mut TestAppContext) {
         (view.x, view.y),
         (50.0, 20.0),
         "the content followed the pointer from the press"
+    );
+}
+
+#[gpui::test]
+fn a_native_touch_drag_on_empty_space_pans(cx: &mut TestAppContext) {
+    let (host, cx) = stage(plane, cx);
+    let (start, end) = (point(px(200.0), px(150.0)), point(px(150.0), px(130.0)));
+    for (phase, position) in [
+        (TouchPhase::Started, start),
+        (TouchPhase::Moved, end),
+        (TouchPhase::Ended, end),
+    ] {
+        cx.simulate_event(TouchDragEvent {
+            phase,
+            start_position: start,
+            position,
+        });
+        settle(cx);
+    }
+    let view = *heard(&host, cx).last().expect("a touch pan");
+    assert_eq!(
+        (view.x, view.y),
+        (50.0, 20.0),
+        "the real touch drag moves the canvas by its geometry"
     );
 }
 

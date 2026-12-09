@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    prelude::*,
 };
 
 use crate::{
@@ -127,6 +128,7 @@ pub struct ConnectionManager {
     on_edit: Option<OnKey>,
     on_remove: Option<OnKey>,
     on_new: Option<Run>,
+    disabled: bool,
 }
 
 impl ConnectionManager {
@@ -143,7 +145,13 @@ impl ConnectionManager {
             on_edit: None,
             on_remove: None,
             on_new: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn selected(mut self, key: Option<impl Into<SharedString>>) -> Self {
@@ -199,12 +207,19 @@ fn standing(state: &ConnectionState) -> (Tone, &'static str) {
 }
 
 impl RenderOnce for ConnectionManager {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let theme = cx.theme();
         let muted = theme.colors.fg_muted;
+        let compact = theme.touch_mode
+            && window.viewport_size().width
+                < theme.touch_compact_width().max(window.rem_size() * 37.5);
+        let disabled = self.disabled;
         let list = self.connections.iter().fold(
-            SelectableList::new((id.clone(), "list")).selected(self.selected.clone()),
+            SelectableList::new((id.clone(), "list"))
+                .label("Connections")
+                .disabled(disabled)
+                .selected(self.selected.clone()),
             |list, connection| {
                 let key = connection.key.clone();
                 let (tone, words) = standing(&connection.state);
@@ -217,7 +232,15 @@ impl RenderOnce for ConnectionManager {
                     row_action(
                         IconButton::new((id.clone(), format!("{tip}-{key}")), icon)
                             .tooltip(tip)
+                            .debug_selector({
+                                let key = key.clone();
+                                move || format!("connection-{tip}-{key}")
+                            })
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 if let Some(handler) = &handler {
                                     handler(&key, window, cx);
                                 }
@@ -227,6 +250,8 @@ impl RenderOnce for ConnectionManager {
                 list.row(
                     key.clone(),
                     ListItem::new((id.clone(), format!("row-{key}")), connection.name.clone())
+                        .disabled(disabled)
+                        .trailing_below(compact)
                         .description(detail)
                         .leading(
                             Icon::new(IconName::Database)
@@ -238,9 +263,33 @@ impl RenderOnce for ConnectionManager {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(Badge::new(words).tone(tone).dot())
-                                .child(action(IconName::Pencil, "Edit", &self.on_edit))
-                                .child(action(IconName::Trash2, "Remove", &self.on_remove)),
+                                .when(compact, |actions| {
+                                    actions
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex_col()
+                                        .items_start()
+                                        .gap(theme.touch_spacing())
+                                })
+                                .child(
+                                    div()
+                                        .debug_selector({
+                                            let key = key.clone();
+                                            move || format!("connection-status-{key}")
+                                        })
+                                        .max_w_full()
+                                        .child(Badge::new(words).tone(tone).dot()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .when(compact, |actions| {
+                                            actions.flex_wrap().gap(theme.touch_spacing())
+                                        })
+                                        .child(action(IconName::Pencil, "Edit", &self.on_edit))
+                                        .child(action(IconName::Trash2, "Remove", &self.on_remove)),
+                                ),
                         ),
                 )
             },
@@ -248,11 +297,17 @@ impl RenderOnce for ConnectionManager {
         let (on_select, on_open, on_new) = (self.on_select, self.on_open, self.on_new);
         let list = list
             .on_change(move |keys, window, cx| {
+                if disabled {
+                    return;
+                }
                 if let (Some(key), Some(on_select)) = (keys.first(), &on_select) {
                     on_select(key, window, cx);
                 }
             })
             .on_activate(move |key, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("connection manager: open {key}");
                 if let Some(on_open) = &on_open {
                     on_open(key, window, cx);
@@ -268,6 +323,7 @@ impl RenderOnce for ConnectionManager {
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .when(compact, |head| head.flex_wrap().gap(theme.touch_spacing()))
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -275,8 +331,13 @@ impl RenderOnce for ConnectionManager {
                     )
                     .child(
                         Button::new((id, "new"), "New")
+                            .debug_selector(|| "connection-manager-new".into())
                             .variant(ButtonVariant::Secondary)
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 if let Some(on_new) = &on_new {
                                     on_new(window, cx);
                                 }

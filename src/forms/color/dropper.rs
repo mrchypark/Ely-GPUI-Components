@@ -1,19 +1,28 @@
 use std::rc::Rc;
 
-use gpui::{AnyWindowHandle, App, AsyncApp, ElementId, Hsla, IntoElement, RenderOnce, Window};
+use gpui::{
+    AnyWindowHandle, App, AsyncApp, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window,
+};
 
 use crate::{
     buttons::{ButtonVariant, IconButton},
     primitives::IconName,
 };
 
+type OnRequest = Rc<dyn Fn(&mut Window, &mut App)>;
+
 type OnColor = Rc<dyn Fn(Hsla, &mut Window, &mut App)>;
 
-/// A button that picks a color from anywhere on screen. macOS only.
+/// A screen-color button with a native macOS sampler or a host-supplied picker.
 #[derive(IntoElement)]
 pub struct EyeDropper {
     id: ElementId,
     on_pick: Option<OnColor>,
+    on_request: Option<OnRequest>,
+    on_activate: Option<OnRequest>,
+    label: Option<SharedString>,
+    debug_selector: Option<String>,
+    disabled: bool,
 }
 
 impl EyeDropper {
@@ -21,6 +30,11 @@ impl EyeDropper {
         Self {
             id: id.into(),
             on_pick: None,
+            on_request: None,
+            on_activate: None,
+            label: None,
+            debug_selector: None,
+            disabled: false,
         }
     }
 
@@ -28,22 +42,65 @@ impl EyeDropper {
         self.on_pick = Some(Rc::new(handler));
         self
     }
+
+    /// Supply a platform picker when the host owns native presentation.
+    pub fn on_request_sample(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_request = Some(Rc::new(handler));
+        self
+    }
+
+    /// Observe the user request before native presentation starts.
+    pub fn on_activate(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn debug_selector(mut self, selector: impl FnOnce() -> String) -> Self {
+        self.debug_selector = Some(selector());
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for EyeDropper {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let on_pick = self.on_pick;
-        let available = cfg!(target_os = "macos");
-        IconButton::new(self.id, IconName::Pipette)
+        let on_request = self.on_request;
+        let on_activate = self.on_activate;
+        let available = cfg!(target_os = "macos") || on_request.is_some();
+        let mut button = IconButton::new(self.id, IconName::Pipette);
+        if let Some(selector) = self.debug_selector {
+            button = button.debug_selector(|| selector);
+        }
+        button
             .variant(ButtonVariant::Ghost)
-            .tooltip(if available {
-                "Pick a color from the screen"
-            } else {
-                "Picking from the screen needs macOS"
-            })
-            .disabled(!available)
+            .tooltip(self.label.unwrap_or_else(|| {
+                if available {
+                    "Pick a color from the screen"
+                } else {
+                    "Screen color picking is unavailable in this host"
+                }
+                .into()
+            }))
+            .disabled(self.disabled || !available)
             .on_click(move |_, window, cx| {
-                sample(window.window_handle(), cx.to_async(), on_pick.clone())
+                if let Some(activate) = &on_activate {
+                    activate(window, cx);
+                }
+                if let Some(request) = &on_request {
+                    request(window, cx);
+                } else {
+                    sample(window.window_handle(), cx.to_async(), on_pick.clone());
+                }
             })
     }
 }

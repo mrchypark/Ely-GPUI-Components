@@ -1,8 +1,9 @@
+use gpui::prelude::FluentBuilder as _;
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, canvas, div,
+    AnyElement, App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, Styled, Window, canvas, div,
 };
 use web_time::Instant;
 
@@ -95,6 +96,11 @@ impl RenderOnce for Flip {
         });
         let length = duration(BASE, cx);
         let keys: Vec<SharedString> = self.rows.iter().map(|(key, _)| key.clone()).collect();
+        let previous_order = window.use_keyed_state((self.id.clone(), "order"), cx, |_, _| {
+            Vec::<SharedString>::new()
+        });
+        let reordered = !previous_order.read(cx).is_empty() && *previous_order.read(cx) != keys;
+        previous_order.update(cx, |previous, _| *previous = keys.clone());
         let places = state.update(cx, |places, _| {
             places.retain(|key, _| keys.contains(key));
             let measured = keys.iter().all(|key| {
@@ -112,16 +118,43 @@ impl RenderOnce for Flip {
                     turn: 0,
                 });
                 if place.top != top {
-                    place.from = if measured { place.now(length) } else { top };
+                    // Only an order change should move a row outside its current layout slot.
+                    place.from = if measured && reordered {
+                        place.now(length)
+                    } else {
+                        top
+                    };
                     place.top = top;
                     place.since = Instant::now();
                     place.turn += 1;
                 }
                 top += place.height;
             }
-            (places.clone(), top)
+            (places.clone(), top, measured)
         });
-        let (places, total) = places;
+        let (places, total, measured) = places;
+        let visible_bottom = places
+            .iter()
+            .map(|(key, place)| {
+                let top = self
+                    .lifted
+                    .as_ref()
+                    .filter(|(lifted, _)| lifted == key)
+                    .map_or_else(
+                        || {
+                            if place.since.elapsed() < length {
+                                place.from.max(place.top)
+                            } else {
+                                place.top
+                            }
+                        },
+                        |(_, top)| *top,
+                    );
+                top + place.height
+            })
+            .max()
+            .unwrap_or(Pixels::ZERO);
+        let layout_height = total.max(visible_bottom);
         if places
             .values()
             .any(|place| place.turn > 0 && place.since.elapsed() < length)
@@ -129,16 +162,22 @@ impl RenderOnce for Flip {
             window.request_animation_frame();
         }
         let shadow = cx.theme().elevation(Elevation::Floating);
+        // While dragging, keep the drop owner hovered so its `on_drop` listener receives mouse-up.
+        let block_mouse = !cx.has_active_drag();
         let rows = self.rows.into_iter().map(|(key, row)| {
             let place = places[&key];
             let slot = div()
-                .absolute()
-                .left_0()
-                .right_0()
+                .relative()
+                .when(block_mouse, |slot| slot.block_mouse_except_scroll())
                 .child(row)
                 .child(measure(&state, key.clone(), |place: &mut Place| {
                     &mut place.height
                 }));
+            // Keep unmeasured first-frame rows in normal flow so content cannot overlap at top: 0.
+            if !measured {
+                return (false, slot.into_any_element());
+            }
+            let slot = slot.absolute().left_0().right_0();
             match &self.lifted {
                 Some((lifted, top)) if *lifted == key => (
                     true,
@@ -156,7 +195,13 @@ impl RenderOnce for Flip {
             }
         }
         rest.append(&mut raised);
-        div().relative().h(total).children(rest)
+        let column = div().relative().flex().flex_col();
+        let column = if measured {
+            column.h(layout_height)
+        } else {
+            column
+        };
+        column.children(rest)
     }
 }
 

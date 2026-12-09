@@ -24,6 +24,7 @@ pub struct Poll {
     options: Vec<SharedString>,
     votes: Vec<u64>,
     voted: Option<usize>,
+    disabled: bool,
     on_vote: OnVote,
 }
 
@@ -41,8 +42,14 @@ impl Poll {
             votes: vec![0; options.len()],
             options,
             voted: None,
+            disabled: false,
             on_vote: Rc::new(on_vote),
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Each option's count, in order.
@@ -77,25 +84,31 @@ impl RenderOnce for Poll {
             held
         });
         let on_vote = self.on_vote;
+        let disabled = self.disabled;
         let pick = window.use_keyed_state((id.clone(), "pick"), cx, |_, _| None::<usize>);
         if voted.is_some() && *pick.read(cx) != voted {
             pick.update(cx, |pick, _| *pick = voted);
         }
-        let action = tab_stop((id.clone(), "action").into(), true, window, cx);
+        let action = tab_stop((id.clone(), "action").into(), !disabled, window, cx);
+        if disabled && action.is_focused(window) {
+            window.blur(cx);
+        }
         let theme = cx.theme();
         let colors = &theme.colors;
         let picked = pick.read(cx).filter(|picked| *picked < count);
         let body =
             match voted {
                 None => {
-                    let choices = self
-                        .options
-                        .iter()
-                        .enumerate()
-                        .map(|(ix, label)| Choice::new(ix.to_string(), label.clone()));
+                    let choices = self.options.iter().enumerate().map(|(ix, label)| {
+                        let choice = Choice::new(ix.to_string(), label.clone());
+                        if disabled { choice.disabled() } else { choice }
+                    });
                     let chose = pick.clone();
                     let group = RadioGroup::new((id.clone(), "options"), choices).on_change(
                         move |value, _, cx| {
+                            if disabled {
+                                return;
+                            }
                             let ix = value.parse().expect("an option's place");
                             chose.update(cx, |pick, cx| {
                                 *pick = Some(ix);
@@ -176,8 +189,11 @@ impl RenderOnce for Poll {
                 Button::new((id.clone(), "vote"), "Vote")
                     .variant(ButtonVariant::Primary)
                     .focus_handle(&action)
-                    .disabled(picked.is_none())
+                    .disabled(disabled || picked.is_none())
                     .on_click(move |_, window, cx| {
+                        if disabled {
+                            return;
+                        }
                         let ix = picked.expect("Vote waits for a pick");
                         log::info!("poll: voted for option {ix}");
                         on_vote(Some(ix), window, cx);
@@ -186,11 +202,16 @@ impl RenderOnce for Poll {
             }
             Some(_) => Button::new((id.clone(), "change"), "Change vote")
                 .focus_handle(&action)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     log::info!("poll: vote taken back");
                     on_vote(None, window, cx);
                 }),
-        };
+        }
+        .debug_selector(|| "poll-action".into());
         div()
             .flex()
             .flex_col()
@@ -206,11 +227,6 @@ impl RenderOnce for Poll {
                 ),
             )
             .child(body)
-            .child(
-                div()
-                    .debug_selector(|| "poll-action".into())
-                    .flex()
-                    .child(button),
-            )
+            .child(div().flex().child(button))
     }
 }

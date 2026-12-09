@@ -1,8 +1,8 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    App, ElementId, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, StyledText, Window, div,
+    App, ElementId, Entity, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, Styled, StyledText, Window, div,
 };
 use similar::{ChangeTag, TextDiff};
 
@@ -108,18 +108,25 @@ impl RenderOnce for PromptEnhancer {
         }
         let (offered, shown) = (last.read(cx).clone(), self.suggestion.is_some());
         let prompt = self.field.read(cx).text().trim().to_string();
+        let blocked = {
+            let field = self.field.read(cx);
+            field.is_disabled() || field.is_read_only()
+        };
         let words = added_words(&prompt, &offered);
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let enhance = self.on_enhance.map(|enhance| {
             Button::new((self.id.clone(), "enhance"), "Enhance")
-                .debug_selector(|| format!("prompt-enhancer-{}-enhance", self.id))
+                .debug_selector(|| "prompt-enhancer-enhance".into())
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .icon(IconName::Sparkles)
                 .loading(self.enhancing)
-                .disabled(prompt.is_empty() || self.enhancing)
+                .disabled(blocked || prompt.is_empty() || self.enhancing)
                 .on_click(move |_, window, cx| {
+                    if blocked {
+                        return;
+                    }
                     log::info!("prompt enhancer: asked with {} characters", prompt.len());
                     enhance(&prompt, window, cx)
                 })
@@ -128,6 +135,9 @@ impl RenderOnce for PromptEnhancer {
             let (field, text, resolve) =
                 (self.field.clone(), offered.clone(), self.on_resolve.clone());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                if blocked {
+                    return;
+                }
                 if taken {
                     field.update(cx, |input, cx| input.set_text(text.to_string(), cx));
                 }
@@ -146,6 +156,7 @@ impl RenderOnce for PromptEnhancer {
             ..HighlightStyle::default()
         };
         let card = div()
+            .debug_selector(|| "prompt-enhancer-card".into())
             .mt_3()
             .flex()
             .flex_col()
@@ -186,16 +197,18 @@ impl RenderOnce for PromptEnhancer {
                     .gap_2()
                     .child(
                         Button::new((self.id.clone(), "take"), "Use this")
+                            .debug_selector(|| "prompt-enhancer-take".into())
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
-                            .disabled(!shown)
+                            .disabled(blocked || !shown)
                             .on_click(answer(true)),
                     )
                     .child(
                         Button::new((self.id.clone(), "keep"), "Keep mine")
+                            .debug_selector(|| "prompt-enhancer-keep".into())
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .disabled(!shown)
+                            .disabled(blocked || !shown)
                             .on_click(answer(false)),
                     ),
             );

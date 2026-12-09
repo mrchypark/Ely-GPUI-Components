@@ -8,7 +8,7 @@ use gpui::{
 use super::{DensitySelector, SettingsRow, SettingsSection};
 use crate::{
     canvas::color_well,
-    forms::{Slider, Switch, hex},
+    forms::{ColorSwatch, Slider, Switch, hex},
     theme::{ActiveTheme, Density, Palette, TextSize, Theme},
     typography::literal,
 };
@@ -63,6 +63,8 @@ pub struct ThemeEditor {
     usable_bounds: Option<Bounds<Pixels>>,
     draft: ThemeDraft,
     on_change: OnDraft,
+    disabled: bool,
+    rtl: bool,
 }
 
 impl ThemeEditor {
@@ -82,13 +84,29 @@ impl ThemeEditor {
             draft,
             usable_bounds: None,
             on_change: Rc::new(on_change),
+            disabled: false,
+            rtl: false,
         }
+    }
+
+    /// Shows the current theme without allowing changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Mirrors controls while keeping palette values left to right.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
     }
 }
 
 impl RenderOnce for ThemeEditor {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
+        let rtl = self.rtl;
         let on_change = self.on_change;
         let draft = Rc::new(self.draft);
         let edit = {
@@ -96,14 +114,16 @@ impl RenderOnce for ThemeEditor {
             move |change: &dyn Fn(&mut ThemeDraft), window: &mut Window, cx: &mut App| {
                 let mut next = (*draft).clone();
                 change(&mut next);
-                log::info!("theme editor: changed");
-                on_change(&next, window, cx)
+                if !disabled {
+                    log::info!("theme editor: changed");
+                    on_change(&next, window, cx)
+                }
             }
         };
         let edit = Rc::new(edit);
         let theme = cx.theme();
         let row = |title: &'static str, control: gpui::AnyElement| {
-            SettingsRow::new(title).control(control)
+            SettingsRow::new(title).rtl(rtl).control(control)
         };
         let [density, corners, text, contrast, motion] = [(); 5].map(|_| edit.clone());
         let look = SettingsSection::new("Look")
@@ -116,12 +136,16 @@ impl RenderOnce for ThemeEditor {
                         density(&|d: &mut ThemeDraft| d.density = next, window, cx)
                     },
                 )
+                .disabled(disabled)
+                .rtl(rtl)
                 .into_any_element(),
             ))
             .row(row(
                 "Corners",
                 div()
                     .w(theme.label_width())
+                    .min_w_0()
+                    .max_w_full()
                     .child(
                         Slider::new((id.clone(), "corners"), draft.radius_scale as f64)
                             .range(0.0, 2.0)
@@ -132,7 +156,9 @@ impl RenderOnce for ThemeEditor {
                                     window,
                                     cx,
                                 )
-                            }),
+                            })
+                            .rtl(rtl)
+                            .disabled(disabled),
                     )
                     .into_any_element(),
             ))
@@ -140,19 +166,26 @@ impl RenderOnce for ThemeEditor {
                 "Text size",
                 div()
                     .w(theme.label_width())
+                    .min_w_0()
+                    .max_w_full()
                     .child(
                         Slider::new((id.clone(), "text"), draft.font_scale as f64)
                             .range(0.85, 1.3)
                             .step(0.05)
                             .on_change(move |next, window, cx| {
                                 text(&|d: &mut ThemeDraft| d.font_scale = next as f32, window, cx)
-                            }),
+                            })
+                            .rtl(rtl)
+                            .disabled(disabled),
                     )
                     .into_any_element(),
             ))
             .row(row(
                 "High contrast",
                 Switch::new((id.clone(), "contrast"), draft.high_contrast)
+                    .name("High contrast")
+                    .disabled(disabled)
+                    .rtl(rtl)
                     .on_change(move |on, window, cx| {
                         contrast(&|d: &mut ThemeDraft| d.high_contrast = on, window, cx)
                     })
@@ -161,6 +194,9 @@ impl RenderOnce for ThemeEditor {
             .row(row(
                 "Reduce motion",
                 Switch::new((id.clone(), "motion"), draft.reduced_motion)
+                    .name("Reduce motion")
+                    .disabled(disabled)
+                    .rtl(rtl)
                     .on_change(move |on, window, cx| {
                         motion(&|d: &mut ThemeDraft| d.reduced_motion = on, window, cx)
                     })
@@ -174,15 +210,22 @@ impl RenderOnce for ThemeEditor {
                 name,
                 div()
                     .flex()
+                    .when(rtl, |row| row.flex_row_reverse())
                     .items_center()
                     .gap_2()
                     .child(
                         literal(div())
+                            .text_left()
                             .text_size(theme.text_size(TextSize::Sm))
                             .text_color(theme.colors.fg_muted)
                             .child(hex(color.to_rgb())),
                     )
-                    .child(
+                    .child(if disabled {
+                        ColorSwatch::new((id.clone(), format!("color-{token}")), color)
+                            .tooltip("Change the color")
+                            .disabled(true)
+                            .into_any_element()
+                    } else {
                         color_well(
                             (id.clone(), format!("color-{token}")).into(),
                             color,
@@ -196,8 +239,9 @@ impl RenderOnce for ThemeEditor {
                         )
                         .when_some(self.usable_bounds, |well, bounds| {
                             well.usable_bounds(bounds)
-                        }),
-                    )
+                        })
+                        .into_any_element()
+                    })
                     .into_any_element(),
             )
         });
@@ -205,6 +249,15 @@ impl RenderOnce for ThemeEditor {
             SettingsSection::new("Colors").description("The colors of the mode shown."),
             |section, row| section.row(row),
         );
-        div().flex().flex_col().gap_6().child(look).child(palette)
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .gap_6()
+            .when(theme.touch_mode, |editor| {
+                editor.gap(theme.touch_spacing() * 3.)
+            })
+            .child(look)
+            .child(palette)
     }
 }

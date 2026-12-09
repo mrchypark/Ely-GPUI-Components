@@ -34,6 +34,7 @@ pub struct TaskDetailPanel {
     on_close: Option<Run>,
     on_step: Option<OnStep>,
     on_add_step: Option<OnValue>,
+    disabled: bool,
 }
 
 impl TaskDetailPanel {
@@ -53,6 +54,7 @@ impl TaskDetailPanel {
             on_close: None,
             on_step: None,
             on_add_step: None,
+            disabled: false,
         }
     }
 
@@ -70,6 +72,12 @@ impl TaskDetailPanel {
             .into_iter()
             .map(|(step, done)| (step.into(), done))
             .collect();
+        self
+    }
+
+    /// Keeps task details readable without allowing changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -107,29 +115,44 @@ impl TaskDetailPanel {
 fn property(name: &'static str, control: AnyElement, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     div()
+        .debug_selector(move || format!("task-panel-property-{name}"))
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x_3()
-        .gap_y_1()
+        .when(theme.touch_mode, |row| {
+            row.flex_col().items_stretch().gap_2()
+        })
+        .when(!theme.touch_mode, |row| {
+            row.flex_wrap().items_center().gap_x_3().gap_y_1()
+        })
         .child(
             div()
-                .w(theme.label_width())
-                .flex_none()
+                .when(!theme.touch_mode, |label| {
+                    label.w(theme.label_width()).flex_none()
+                })
                 .text_size(theme.text_size(TextSize::Sm))
                 .text_color(theme.colors.fg_muted)
                 .child(name),
         )
-        .child(div().flex_1().min_w(theme.label_width()).child(control))
+        .child(
+            div()
+                .debug_selector(move || format!("task-panel-control-{name}"))
+                .flex_1()
+                .min_w_0()
+                .when(theme.touch_mode, |control| control.w_full())
+                .child(control),
+        )
 }
 
 impl RenderOnce for TaskDetailPanel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let disabled = self.disabled;
         let task = self.task;
         let edit: Edit = {
             let (task, on_change, id) = (task.clone(), self.on_change, id.clone());
             Rc::new(move |apply, window, cx| {
+                if disabled {
+                    return;
+                }
                 let mut next = task.clone();
                 apply(&mut next);
                 log::info!("task panel {id:?}: {} changed", next.key);
@@ -162,25 +185,32 @@ impl RenderOnce for TaskDetailPanel {
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip("Close")
-                    .on_click(move |_, window, cx| close(window, cx))
+                    .debug_selector(|| "task-panel-close".into())
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        if !disabled {
+                            close(window, cx)
+                        }
+                    })
             }));
         let title = {
             let edit = edit.clone();
-            InlineEdit::new((id.clone(), "title"), task.title.clone()).on_commit(
-                move |title, window, cx| {
+            InlineEdit::new((id.clone(), "title"), task.title.clone())
+                .disabled(disabled)
+                .on_commit(move |title, window, cx| {
                     let title = SharedString::from(title.trim().to_string());
                     if title.is_empty() {
                         log::info!("task panel: a blank title is not taken");
                         return;
                     }
                     edit(&move |task| task.title = title.clone(), window, cx)
-                },
-            )
+                })
         };
         let status = {
             let edit = edit.clone();
             StatusSelect::new((id.clone(), "status"), task.status)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |status, window, cx| {
                     edit(&move |task| task.status = status, window, cx)
                 })
@@ -192,6 +222,7 @@ impl RenderOnce for TaskDetailPanel {
             Select::new((id.clone(), "priority"), choices)
                 .selected(task.priority.key())
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |key: &SharedString, window, cx| {
                     let priority = Priority::of_key(key);
                     edit(&move |task| task.priority = priority, window, cx)
@@ -201,6 +232,7 @@ impl RenderOnce for TaskDetailPanel {
             let edit = edit.clone();
             let picker = AssigneePicker::new((id.clone(), "assignee"), self.people)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |person, window, cx| {
                     let person = person.cloned();
                     edit(&move |task| task.assignee = person.clone(), window, cx)
@@ -214,6 +246,7 @@ impl RenderOnce for TaskDetailPanel {
             let edit = edit.clone();
             DatePicker::new((id.clone(), "due"), task.due)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |day, window, cx| {
                     edit(&move |task| task.due = Some(day), window, cx)
                 })
@@ -231,7 +264,8 @@ impl RenderOnce for TaskDetailPanel {
                 .children(task.labels.iter().map(|label| label_chip(label, cx))),
         };
         let steps = (!self.steps.is_empty() || self.on_add_step.is_some()).then(|| {
-            let steps = Checklist::new((id.clone(), "steps"), "Subtasks", self.steps);
+            let steps =
+                Checklist::new((id.clone(), "steps"), "Subtasks", self.steps).disabled(disabled);
             let steps = match self.on_step {
                 Some(on_step) => {
                     steps.on_toggle(move |ix, done, window, cx| on_step(ix, done, window, cx))
@@ -247,6 +281,8 @@ impl RenderOnce for TaskDetailPanel {
         });
         div()
             .debug_selector(|| "task-panel".into())
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_5()

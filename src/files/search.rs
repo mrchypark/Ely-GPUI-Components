@@ -35,6 +35,7 @@ pub struct FileSearch {
     query: Entity<TextInput>,
     found: Vec<FoundFile>,
     on_open: Option<OnFound>,
+    disabled: bool,
 }
 
 impl FileSearch {
@@ -56,6 +57,7 @@ impl FileSearch {
             query: query.clone(),
             found,
             on_open: None,
+            disabled: false,
         }
     }
 
@@ -66,10 +68,21 @@ impl FileSearch {
         self.on_open = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the query and results readable without allowing a clear, selection, or open.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for FileSearch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.query.read(cx).is_disabled() != self.disabled {
+            self.query
+                .update(cx, |query, cx| query.set_disabled(self.disabled, cx));
+        }
+        let disabled = self.disabled;
         let text = self.query.read(cx).text().trim().to_string();
         let theme = cx.theme();
         let quiet = |line: String| {
@@ -85,18 +98,22 @@ impl RenderOnce for FileSearch {
             (true, _) => quiet("Type a name to search.".into()).into_any_element(),
             (false, true) => quiet(format!("No files match “{text}”.")).into_any_element(),
             (false, false) => {
-                let list = found.iter().enumerate().fold(
-                    SelectableList::new((self.id.clone(), "found")),
-                    |list, (ix, file)| {
-                        let row = ListItem::new(
-                            (self.id.clone(), format!("found-{ix}")),
-                            file.name.clone(),
-                        )
-                        .leading(FileIcon::file(&file.name))
-                        .description(file.folder.clone());
-                        list.row(file.place(), row)
-                    },
-                );
+                let list = found
+                    .iter()
+                    .enumerate()
+                    .fold(
+                        SelectableList::new((self.id.clone(), "found")),
+                        |list, (ix, file)| {
+                            let row = ListItem::new(
+                                (self.id.clone(), format!("found-{ix}")),
+                                file.name.clone(),
+                            )
+                            .leading(FileIcon::file(&file.name))
+                            .description(file.folder.clone());
+                            list.row(file.place(), row)
+                        },
+                    )
+                    .disabled(disabled);
                 let (id, shown, on_open) = (self.id.clone(), found.clone(), self.on_open);
                 let count = match found.len() {
                     1 => "1 file".to_string(),
@@ -108,6 +125,9 @@ impl RenderOnce for FileSearch {
                     .gap_1()
                     .child(quiet(count))
                     .child(list.on_activate(move |key, window, cx| {
+                        if disabled {
+                            return;
+                        }
                         let file = shown
                             .iter()
                             .find(|file| file.place() == *key)

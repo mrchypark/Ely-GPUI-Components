@@ -108,6 +108,7 @@ impl RenderOnce for VolumeControl {
 pub struct PlaybackSpeedControl {
     id: ElementId,
     speed: f32,
+    disabled: bool,
     on_change: Option<OnSpeed>,
 }
 
@@ -117,12 +118,18 @@ impl PlaybackSpeedControl {
         Self {
             id: id.into(),
             speed,
+            disabled: false,
             on_change: None,
         }
     }
 
     pub fn on_change(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -132,17 +139,18 @@ impl RenderOnce for PlaybackSpeedControl {
         let menu = SPEEDS.iter().fold(Menu::new(), |menu, speed| {
             let item = MenuItem::radio(format!("{speed}×"), *speed == self.speed);
             menu.item(match self.on_change.clone() {
-                Some(change) => {
+                Some(change) if !self.disabled => {
                     let speed = *speed;
                     item.on_click(move |window, cx| {
                         log::info!("playback speed: {speed}×");
                         change(speed, window, cx)
                     })
                 }
-                None => item.disabled(true),
+                _ => item.disabled(true),
             })
         });
         DropdownMenu::new(self.id, format!("{}×", self.speed), menu)
+            .disabled(self.disabled)
             .icon(IconName::Gauge)
             .variant(ButtonVariant::Ghost)
     }

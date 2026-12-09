@@ -57,6 +57,7 @@ pub(crate) fn tool(
     on: bool,
     on_link: Option<Run>,
     platform: Platform,
+    disabled: bool,
 ) -> ToggleButton {
     let tip = match key {
         Some(key) => format!("{name}  {}", shortcut_text(key, platform)),
@@ -69,6 +70,7 @@ pub(crate) fn tool(
         on,
     )
     .size(ControlSize::Sm)
+    .disabled(disabled)
     .on_toggle(move |_, window, cx| match (&on_link, format_of) {
         (Some(open), Format::Link) => open(window, cx),
         _ => format(&field, format_of, cx),
@@ -81,6 +83,7 @@ pub struct FixedFormatToolbar {
     id: ElementId,
     field: Entity<TextInput>,
     on_link: Option<Run>,
+    disabled: bool,
 }
 
 impl FixedFormatToolbar {
@@ -89,12 +92,18 @@ impl FixedFormatToolbar {
             id: id.into(),
             field: field.clone(),
             on_link: None,
+            disabled: false,
         }
     }
 
     /// The link tool opens the owner's link editor instead of writing `[text]()`.
     pub fn on_link(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_link = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -119,6 +128,7 @@ impl RenderOnce for FixedFormatToolbar {
                         pressed.contains(&tool_of.0),
                         self.on_link.clone(),
                         platform,
+                        self.disabled,
                     )
                 }))
                 .into_any_element();
@@ -133,6 +143,7 @@ impl RenderOnce for FixedFormatToolbar {
                     on,
                     self.on_link.clone(),
                     platform,
+                    self.disabled,
                 )
             }))
         };

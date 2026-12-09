@@ -42,6 +42,7 @@ type OnSwitch = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub struct DebugToolbar {
     id: ElementId,
     state: DebugState,
+    disabled: bool,
     on_command: Option<OnCommand>,
 }
 
@@ -50,8 +51,14 @@ impl DebugToolbar {
         Self {
             id: id.into(),
             state,
+            disabled: false,
             on_command: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_command(
@@ -76,7 +83,7 @@ impl RenderOnce for DebugToolbar {
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip(format!("{words}  {}", shortcut_text(key, platform)))
-                    .disabled(!enabled)
+                    .disabled(self.disabled || !enabled)
                     .when_some(run, |button, run| {
                         button.on_click(move |_, window, cx| {
                             log::info!("debug toolbar: {command:?}");
@@ -172,6 +179,7 @@ fn breakpoint_key(point: &Breakpoint) -> SharedString {
 pub struct BreakpointList {
     id: ElementId,
     breakpoints: Vec<Breakpoint>,
+    disabled: bool,
     on_toggle: Option<OnSwitch>,
     on_open: Option<OnIndex>,
     on_remove: Option<OnIndex>,
@@ -185,10 +193,16 @@ impl BreakpointList {
         Self {
             id: id.into(),
             breakpoints: breakpoints.into_iter().collect(),
+            disabled: false,
             on_toggle: None,
             on_open: None,
             on_remove: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_toggle(
@@ -242,7 +256,8 @@ impl RenderOnce for BreakpointList {
                 let press_on_remove = revealed.clone();
                 let key = breakpoint_key(point);
                 let shown_row = shown.contains(&key);
-                let check = Checkbox::new((self.id.clone(), format!("on-{ix}")), point.enabled);
+                let check = Checkbox::new((self.id.clone(), format!("on-{ix}")), point.enabled)
+                    .disabled(self.disabled);
                 let check = match toggle {
                     Some(toggle) => check.on_change(move |on, window, cx| {
                         cx.stop_propagation();
@@ -255,7 +270,7 @@ impl RenderOnce for BreakpointList {
                     .group(group.clone())
                     .debug_selector(move || format!("breakpoint-row-{ix}"))
                     // Touch reveals on press; pointer hover already reveals and must remain unchanged.
-                    .when(touch, |row| {
+                    .when(touch && !self.disabled, |row| {
                         let press = press.clone();
                         let key = key.clone();
                         row.on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -275,7 +290,7 @@ impl RenderOnce for BreakpointList {
                     .py_1()
                     .rounded(theme.radius(Radius::Sm))
                     .hover(|row| row.bg(colors.hover))
-                    .when_some(open, |row, open| {
+                    .when_some(open.filter(|_| !self.disabled), |row, open| {
                         row.cursor_pointer()
                             .on_click(move |_, window, cx| open(ix, window, cx))
                     })
@@ -349,8 +364,11 @@ impl RenderOnce for BreakpointList {
                                         .variant(ButtonVariant::Ghost)
                                         .size(ControlSize::Sm)
                                         .tooltip("Remove breakpoint")
+                                        .disabled(self.disabled)
                                         .when_some(
-                                            remove.filter(|_| !touch || shown_row),
+                                            remove.filter(|_| {
+                                                !self.disabled && (!touch || shown_row)
+                                            }),
                                             |button, remove| {
                                                 let latest = latest.clone();
                                                 let key = key.clone();

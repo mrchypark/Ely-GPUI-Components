@@ -1,6 +1,6 @@
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, InteractiveElement, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, Role,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Role,
     StatefulInteractiveElement, Styled, Window, actions, div, prelude::*,
 };
 
@@ -299,6 +299,9 @@ impl TextInput {
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         if self.rows.is_some() {
             self.replace(self.selection.clone(), "\n", false, cx);
         } else {
@@ -314,6 +317,9 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         log::info!("text input: submitted");
         cx.emit(InputEvent::Submit);
     }
@@ -331,7 +337,7 @@ impl TextInput {
         if self.disabled {
             return;
         }
-        if self.focus.is_focused(window) {
+        if self.focus.is_focused(window) && !self.read_only {
             window.request_virtual_keyboard();
         }
         window.focus(&self.focus, cx);
@@ -354,24 +360,65 @@ impl TextInput {
                 self.move_to(at, cx);
             }
         }
+        let focus = self.focus.clone();
+        cx.defer_in(window, move |_, window, _| {
+            window.notify_text_selection_changed(&focus);
+        });
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting && event.dragging() {
             let at = self.offset_for_point(event.position);
             self.select_to(at, cx);
+            let focus = self.focus.clone();
+            cx.defer_in(window, move |_, window, _| {
+                window.notify_text_selection_changed(&focus);
+            });
         }
     }
 
     fn mouse_up(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
     }
+
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(super) fn select_touch_range(
+        &mut self,
+        origin: Point<Pixels>,
+        start: usize,
+        end: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selecting = true;
+        self.touch_selection_origin = Some(origin);
+        self.move_to(start, cx);
+        self.select_to(end, cx);
+        let focus = self.focus.clone();
+        cx.defer_in(window, move |_, window, _| {
+            window.notify_text_selection_changed(&focus);
+        });
+    }
+
+    pub(super) fn finish_touch_selection(&mut self) {
+        self.touch_selection_origin = None;
+        self.selecting = false;
+    }
+
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(super) fn owns_touch_selection(&self, origin: Point<Pixels>) -> bool {
+        self.touch_selection_origin == Some(origin)
+    }
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.disabled && self.focus.is_focused(window) {
+            window.blur(cx);
+        }
+        let body = div()
             .id("ely-text-input")
+            .debug_selector(|| "text-input".into())
             .role(Role::TextInput)
             .when_some(
                 [&self.label, &self.placeholder]
@@ -382,7 +429,7 @@ impl Render for TextInput {
             )
             .when(!self.masked, |el| el.aria_value(self.text.clone()))
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
+            .when(!self.disabled, |el| el.track_focus(&self.focus))
             .cursor(if self.disabled {
                 CursorStyle::OperationNotAllowed
             } else {
@@ -421,6 +468,14 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .child(TextElement::new(cx.entity()))
+            .child(TextElement::new(cx.entity()));
+        super::accessibility::AccessibleElement {
+            body,
+            semantics: super::accessibility::Semantics {
+                disabled: self.disabled,
+                read_only: self.read_only,
+                ..self.semantics.clone()
+            },
+        }
     }
 }

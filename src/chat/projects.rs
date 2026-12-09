@@ -119,6 +119,7 @@ pub struct ProjectKnowledgePanel {
     id: ElementId,
     files: Vec<(SharedString, u64)>,
     capacity: u64,
+    disabled: bool,
     on_add: Option<Run>,
     on_remove: Option<Pick>,
 }
@@ -138,6 +139,7 @@ impl ProjectKnowledgePanel {
                 .map(|(name, bytes)| (name.into(), bytes))
                 .collect(),
             capacity,
+            disabled: false,
             on_add: None,
             on_remove: None,
         }
@@ -153,12 +155,19 @@ impl ProjectKnowledgePanel {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps project files readable without allowing additions or removals.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ProjectKnowledgePanel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
+        let disabled = self.disabled;
         let used: u64 = self.files.iter().map(|(_, bytes)| bytes).sum();
         let share = used as f32 / self.capacity as f32;
         div()
@@ -181,7 +190,12 @@ impl RenderOnce for ProjectKnowledgePanel {
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
                             .icon(IconName::Plus)
-                            .on_click(move |_, window, cx| add(window, cx))
+                            .disabled(disabled)
+                            .on_click(move |_, window, cx| {
+                                if !disabled {
+                                    add(window, cx)
+                                }
+                            })
                     })),
             )
             .child(
@@ -231,10 +245,13 @@ impl RenderOnce for ProjectKnowledgePanel {
                                         .variant(ButtonVariant::Ghost)
                                         .size(ControlSize::Sm)
                                         .tooltip("Remove")
+                                        .disabled(disabled)
                                         .on_click(
                                             move |_, window, cx| {
-                                                log::info!("project knowledge: remove {ix}");
-                                                remove(ix, window, cx)
+                                                if !disabled {
+                                                    log::info!("project knowledge: remove {ix}");
+                                                    remove(ix, window, cx)
+                                                }
                                             },
                                         )
                                     }))
@@ -252,6 +269,7 @@ pub struct SharedConversationView {
     at: Timestamp,
     messages: AnyElement,
     on_continue: Option<Run>,
+    disabled: bool,
 }
 
 impl SharedConversationView {
@@ -268,11 +286,17 @@ impl SharedConversationView {
             at,
             messages: messages.into_any_element(),
             on_continue: None,
+            disabled: false,
         }
     }
 
     pub fn on_continue(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_continue = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -311,6 +335,7 @@ impl RenderOnce for SharedConversationView {
                         Button::new((self.id.clone(), "continue"), "Continue this conversation")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .on_click(move |_, window, cx| carry(window, cx))
                     })),
             )

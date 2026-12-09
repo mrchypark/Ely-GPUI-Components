@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Div, Edges, ElementId, Entity,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, anchored, canvas, div,
-    prelude::*,
+    AccessibleAction, Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Div, Edges,
+    ElementId, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, anchored,
+    canvas, div, prelude::*,
 };
 
 use crate::{
@@ -113,6 +113,8 @@ pub(crate) fn marked_row(
     let theme = cx.theme();
     let colors = &theme.colors;
     let name = format!("option-row-{id}");
+    let label_selector = format!("option-label-{id}");
+    let check_selector = format!("option-check-{id}");
     let fg = if choice.disabled {
         colors.fg_disabled
     } else {
@@ -139,6 +141,7 @@ pub(crate) fn marked_row(
         .when_some(checked, |row, on| {
             row.child(
                 div()
+                    .debug_selector(move || check_selector)
                     .flex_none()
                     .size(theme.icon_size(IconSize::Sm))
                     .when(on, |mark| {
@@ -162,6 +165,7 @@ pub(crate) fn marked_row(
         .children(mark)
         .child(
             div()
+                .debug_selector(move || label_selector)
                 .flex_1()
                 .min_w_0()
                 .child(Ellipsis::new(choice.label.clone())),
@@ -321,6 +325,10 @@ pub(crate) struct Popup<'a> {
 
 impl Popup<'_> {
     pub fn render(self, window: &Window, cx: &App) -> AnyElement {
+        self.render_with_direction(false, window, cx)
+    }
+
+    pub(crate) fn render_with_direction(self, rtl: bool, window: &Window, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let visible = window.fully_visible_bounds();
         let (anchor, pick) = (self.anchor, self.pick);
@@ -338,23 +346,40 @@ impl Popup<'_> {
             side_room(anchor, visible, opens_up(anchor, height, visible), margin).max(minimum);
         let rows = self.rows.iter().enumerate().map(|(ix, choice)| {
             let pick = pick.clone();
+            let activate = pick.clone();
             let checked = self.checked.map(|values| values.contains(&choice.value));
-            option_row(
+            let row = option_row(
                 ("option", ix),
                 choice,
                 self.highlighted == Some(ix),
                 checked,
                 cx,
             )
+            .when(rtl, |row| row.flex_row_reverse().text_right())
+            .role(Role::ListBoxOption)
+            .aria_label(choice.label.clone())
+            .aria_selected(checked.unwrap_or(self.highlighted == Some(ix)))
             .when(!choice.disabled, |row| {
-                row.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                row.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    activate(ix, window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
                     pick(ix, window, cx);
                 })
-            })
+            });
+            super::text::accessibility::AccessibleElement {
+                body: row,
+                semantics: super::text::accessibility::Semantics {
+                    disabled: choice.disabled,
+                    ..Default::default()
+                },
+            }
         });
         let list = surface(self.id.clone(), cx)
+            .role(Role::ListBox)
+            .aria_label("Options")
             .debug_selector(|| "option-list".into())
             .occlude()
             .min_w(theme.tooltip_max_width())

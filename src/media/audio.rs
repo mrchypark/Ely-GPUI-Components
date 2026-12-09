@@ -203,7 +203,9 @@ impl RenderOnce for AudioWaveform {
                     })
                     .on_key_down(move |event, window, cx| {
                         let (now, end) = (at.as_secs_f64(), length.as_secs_f64());
-                        let Some(next) = keyed(&event.keystroke.key, now, 0.0, end, STEP) else {
+                        let Some(next) =
+                            keyed(&event.keystroke.key, now, 0.0, end, STEP, false, false)
+                        else {
                             return;
                         };
                         cx.stop_propagation();

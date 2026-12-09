@@ -73,7 +73,7 @@ fn fit_middle(text: &str, width: Pixels, window: &mut Window) -> String {
 }
 
 /// Longest front that fits `width` with an ellipsis after it.
-fn fit_end(text: &str, width: Pixels, window: &mut Window) -> String {
+pub(crate) fn fit_end(text: &str, width: Pixels, window: &mut Window) -> String {
     if width_of(text, window) <= width {
         return text.to_string();
     }

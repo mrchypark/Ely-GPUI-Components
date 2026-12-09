@@ -147,6 +147,7 @@ pub struct PaneGroup {
     focused: PaneId,
     next: PaneId,
     content: Content,
+    disabled: bool,
 }
 
 impl PaneGroup {
@@ -156,6 +157,14 @@ impl PaneGroup {
             focused: 1,
             next: 2,
             content: Rc::new(content),
+            disabled: false,
+        }
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            cx.notify();
         }
     }
 
@@ -171,6 +180,9 @@ impl PaneGroup {
 
     /// Opens a new pane beside `pane` and focuses it; `None` if `pane` is gone.
     pub fn split(&mut self, pane: PaneId, axis: Axis, cx: &mut Context<Self>) -> Option<PaneId> {
+        if self.disabled {
+            return None;
+        }
         let new = self.next;
         if !self.root.split(pane, axis, new) {
             log::error!("pane group: no pane {pane} to split");
@@ -185,6 +197,9 @@ impl PaneGroup {
 
     /// Closes `pane`; the last pane, or one already gone, stays as it is.
     pub fn close(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         if self.panes().len() < 2 {
             log::error!("pane group: pane {pane} is the last; it stays");
             return;
@@ -201,6 +216,9 @@ impl PaneGroup {
     }
 
     pub fn focus(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         if !self.panes().contains(&pane) {
             log::error!("pane group: no pane {pane} to focus");
             return;
@@ -245,6 +263,9 @@ impl PaneGroup {
                 let mut split = SplitPane::new(gpui::SharedString::from(key), *axis, min)
                     .sizes(sizes)
                     .on_resize(cx.listener(move |group: &mut Self, shares: &[f32], _, _| {
+                        if group.disabled {
+                            return;
+                        }
                         if !group.root.set_sizes(&at, shares) {
                             log::error!("pane group: no split at {at:?} for {shares:?}");
                         }
@@ -286,6 +307,7 @@ impl PaneGroup {
                     .child(
                         IconButton::new(("split-right", id), IconName::PanelRight)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .on_click(cx.listener(move |group, _, _, cx| {
                                 group.split(id, Axis::Horizontal, cx);
                             })),
@@ -293,6 +315,7 @@ impl PaneGroup {
                     .child(
                         IconButton::new(("split-down", id), IconName::PanelBottom)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .on_click(cx.listener(move |group, _, _, cx| {
                                 group.split(id, Axis::Vertical, cx);
                             })),
@@ -300,7 +323,7 @@ impl PaneGroup {
                     .child(
                         IconButton::new(("close", id), IconName::X)
                             .size(ControlSize::Sm)
-                            .disabled(lone)
+                            .disabled(self.disabled || lone)
                             .on_click(cx.listener(move |group, _, _, cx| group.close(id, cx))),
                     ),
             );

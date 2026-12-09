@@ -75,6 +75,7 @@ pub struct FeedbackWidget {
     usable_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     id: ElementId,
     on_send: OnFeedback,
+    disabled: bool,
 }
 
 impl FeedbackWidget {
@@ -92,13 +93,26 @@ impl FeedbackWidget {
             usable_bounds: None,
             id: id.into(),
             on_send: Rc::new(on_send),
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for FeedbackWidget {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let id = self.id;
+        if self.disabled {
+            return Button::new((id, "trigger"), "Feedback")
+                .icon(IconName::MessageSquare)
+                .variant(ButtonVariant::Ghost)
+                .disabled(true)
+                .into_any_element();
+        }
         let on_send = self.on_send;
         Popover::new(id.clone(), "Feedback", move |window, cx| {
             form(id, on_send, window, cx)
@@ -108,6 +122,7 @@ impl RenderOnce for FeedbackWidget {
         })
         .icon(IconName::MessageSquare)
         .variant(ButtonVariant::Ghost)
+        .into_any_element()
     }
 }
 

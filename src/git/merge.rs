@@ -24,6 +24,7 @@ fn takes(
     id: &ElementId,
     conflict: usize,
     on_take: &Option<OnTake>,
+    disabled: bool,
     words: [SharedString; 3],
 ) -> Div {
     let [ours, theirs, both] = words;
@@ -38,7 +39,8 @@ fn takes(
             Button::new((id.clone(), format!("take-{conflict}-{take:?}")), words)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
-                .when_some(on_take, |button, on_take| {
+                .disabled(disabled)
+                .when_some(on_take.clone().filter(|_| !disabled), |button, on_take| {
                     button.on_click(move |_, window, cx| on_take(conflict, take, window, cx))
                 })
         }),
@@ -53,6 +55,7 @@ pub struct ThreeWayMerge {
     regions: Rc<Vec<Region>>,
     takes: Vec<Option<Take>>,
     on_take: Option<OnTake>,
+    disabled: bool,
 }
 
 impl ThreeWayMerge {
@@ -64,6 +67,7 @@ impl ThreeWayMerge {
             regions,
             takes: Vec::new(),
             on_take: None,
+            disabled: false,
         }
     }
 
@@ -78,6 +82,11 @@ impl ThreeWayMerge {
         handler: impl Fn(usize, Take, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_take = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -144,6 +153,7 @@ impl RenderOnce for ThreeWayMerge {
             labels,
             takes: taken,
             on_take,
+            disabled,
             ..
         } = self;
         let header = div()
@@ -203,7 +213,7 @@ impl RenderOnce for ThreeWayMerge {
                                         .color(colors.warning),
                                 )
                                 .child(div().flex_1().text_color(colors.fg_muted).child(said))
-                                .child(takes(&id, *at, &on_take, words))
+                                .child(takes(&id, *at, &on_take, disabled, words))
                                 .into_any_element()
                         }
                         Line::Code(kind, sides) => {
@@ -319,6 +329,7 @@ impl RenderOnce for ConflictResolver {
                         &self.id,
                         at,
                         &on_take,
+                        false,
                         [
                             "git.merge.accept_current",
                             "git.merge.accept_incoming",

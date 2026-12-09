@@ -334,6 +334,7 @@ impl RenderOnce for Cascader {
                 float(self.id.clone(), anchor, deepest, panel, window, cx)
             }
         });
+        let subtle = colors.fg_subtle;
         field_button(self.id, &focus, self.size, false, window, cx)
             .on_click(move |event, _, cx| {
                 if matches!(event, ClickEvent::Mouse(_)) {
@@ -384,7 +385,7 @@ impl RenderOnce for Cascader {
             .child(
                 Icon::new(IconName::ChevronsUpDown)
                     .size(IconSize::Xs)
-                    .color(colors.fg_subtle),
+                    .color(subtle),
             )
             .child(
                 canvas(

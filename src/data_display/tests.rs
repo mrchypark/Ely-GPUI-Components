@@ -234,9 +234,9 @@ fn deck(cx: &mut TestAppContext) -> (Rc<RefCell<[Pixels; 3]>>, &mut VisualTestCo
     (places, cx)
 }
 
-/// The slide in view: the one at the viewport's left edge, inside its border.
+/// The slide in view: the one at the active viewport's left edge.
 fn front(places: &Rc<RefCell<[Pixels; 3]>>) -> Option<usize> {
-    places.borrow().iter().position(|x| *x == px(1.0))
+    places.borrow().iter().position(|x| *x == px(0.0))
 }
 
 fn wait(time: Duration, cx: &mut VisualTestContext) {

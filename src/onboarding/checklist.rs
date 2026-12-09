@@ -31,6 +31,7 @@ pub struct SetupChecklist {
     id: ElementId,
     title: SharedString,
     tasks: Vec<SetupTask>,
+    disabled: bool,
     on_start: OnKey,
     on_dismiss: Option<Run>,
 }
@@ -52,6 +53,7 @@ impl SetupChecklist {
             id: id.into(),
             title: title.into(),
             tasks,
+            disabled: false,
             on_start: Rc::new(on_start),
             on_dismiss: None,
         }
@@ -62,11 +64,18 @@ impl SetupChecklist {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
+
+    /// Shows the checklist without allowing task starts or dismissal.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for SetupChecklist {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let on_start = self.on_start;
         let (done, all) = (
             self.tasks.iter().filter(|task| task.done).count(),
@@ -112,8 +121,13 @@ impl RenderOnce for SetupChecklist {
                 let start = (!task.done).then(|| {
                     let (key, start) = (task.key.clone(), on_start.clone());
                     Button::new((id.clone(), format!("start-{}", task.key)), "Start")
+                        .debug_selector({
+                            let key = task.key.clone();
+                            move || format!("setup-start-{key}")
+                        })
                         .variant(ButtonVariant::Ghost)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             log::info!("setup checklist: start {key}");
                             start(&key, window, cx)
@@ -167,7 +181,9 @@ impl RenderOnce for SetupChecklist {
                 )
                 .children(self.on_dismiss.map(|run| {
                     Button::new((id.clone(), "hide"), "Hide")
+                        .debug_selector(|| "setup-hide".into())
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             log::info!("setup checklist: hidden");
                             run(window, cx)

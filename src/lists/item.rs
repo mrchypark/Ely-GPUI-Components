@@ -8,6 +8,8 @@ use gpui::{
 use smallvec::SmallVec;
 
 use crate::{
+    forms::A11yDisabled,
+    primitives::{FocusRing, tab_stop},
     theme::{ActiveTheme, ControlSize, Radius, TextSize},
     typography::{Ellipsis, LEADING},
 };
@@ -20,12 +22,16 @@ pub struct ListItem {
     id: ElementId,
     title: SharedString,
     description: Option<SharedString>,
+    accessibility_description: Option<SharedString>,
     detail: Option<SharedString>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    trailing_below: bool,
+    wrap_text: bool,
     selected: bool,
     current: bool,
     disabled: bool,
+    tabbable: bool,
     strong: bool,
     quiet: bool,
     struck: bool,
@@ -40,12 +46,16 @@ impl ListItem {
             id: id.into(),
             title: title.into(),
             description: None,
+            accessibility_description: None,
             detail: None,
             leading: None,
             trailing: None,
+            trailing_below: false,
+            wrap_text: false,
             selected: false,
             current: false,
             disabled: false,
+            tabbable: false,
             strong: false,
             quiet: false,
             struck: false,
@@ -78,6 +88,12 @@ impl ListItem {
         self
     }
 
+    /// Replaces the row's assistive-tech description without changing visible text.
+    pub fn accessibility_description(mut self, text: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(text.into());
+        self
+    }
+
     /// A third line, quieter still, such as a message's first words.
     pub fn detail(mut self, text: impl Into<SharedString>) -> Self {
         self.detail = Some(text.into());
@@ -93,6 +109,18 @@ impl ListItem {
     /// A time, a count or an action after the text.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
+        self
+    }
+
+    /// Places trailing actions below the text, beside the leading icon.
+    pub fn trailing_below(mut self, below: bool) -> Self {
+        self.trailing_below = below;
+        self
+    }
+
+    /// Lets title and supporting copy wrap in touch rows instead of truncating.
+    pub fn wrap_text(mut self, wrap: bool) -> Self {
+        self.wrap_text = wrap;
         self
     }
 
@@ -118,6 +146,12 @@ impl ListItem {
         self
     }
 
+    /// Lets a standalone clickable row take a Tab stop. Lists keep this off.
+    pub fn tabbable(mut self, tabbable: bool) -> Self {
+        self.tabbable = tabbable;
+        self
+    }
+
     pub(crate) fn is_disabled(&self) -> bool {
         self.disabled
     }
@@ -126,7 +160,7 @@ impl ListItem {
         &self.title
     }
 
-    /// Makes the row pressable; the press keeps focus where it is.
+    /// Makes the row pressable. A tabbable row takes focus; other rows preserve focus.
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -137,33 +171,78 @@ impl ListItem {
 }
 
 impl RenderOnce for ListItem {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pressable = self.on_click.is_some() && !self.disabled;
+        let focus = self
+            .tabbable
+            .then(|| tab_stop((self.id.clone(), "focus").into(), pressable, window, cx));
+        if self.disabled && focus.as_ref().is_some_and(|focus| focus.is_focused(window)) {
+            window.blur(cx);
+        }
         let theme = cx.theme();
         let colors = &theme.colors;
-        let line = |text: SharedString| {
+        let wrap_text = self.wrap_text && theme.touch_mode;
+        let title_is_filename = self.title.rsplit_once('.').is_some_and(|(_, extension)| {
+            !extension.is_empty() && !extension.chars().any(char::is_whitespace)
+        });
+        let actual_font_scale = f32::from(window.rem_size()) / 16.0 * theme.font_scale;
+        let automatic_trailing_below = wrap_text && !self.trailing_below && actual_font_scale > 1.0;
+        let trailing_below = self.trailing_below || automatic_trailing_below;
+        let compact_wrap_chrome = wrap_text && !self.trailing_below;
+        let line = |text: SharedString, wrap: bool| {
             div()
                 .min_w_0()
                 .line_height(relative(LEADING))
-                .child(Ellipsis::new(text))
+                .when(wrap_text && wrap, |line| {
+                    line.whitespace_normal().child(text.clone())
+                })
+                .when(!wrap_text || !wrap, |line| line.child(Ellipsis::new(text)))
         };
-        let pressable = self.on_click.is_some() && !self.disabled;
-        div()
+        let title_selector = format!("list-title-{}", self.title);
+        let row_selector = format!("list-item-{}", self.title);
+        let description_selector = format!(
+            "item-description-{}",
+            self.description.as_deref().unwrap_or_default()
+        );
+        let trailing_selector = format!("list-trailing-{}", self.title);
+        let below_selector = trailing_selector.clone();
+        let accessibility_description = self
+            .accessibility_description
+            .clone()
+            .or(self.description.clone());
+        let (below, trailing) = if trailing_below {
+            (self.trailing, None)
+        } else {
+            (None, self.trailing)
+        };
+        let row = div()
             .id(self.id)
-            .debug_selector(|| format!("list-item-{}", self.title))
-            .role(Role::ListItem)
+            .debug_selector(move || row_selector)
+            .role(if self.tabbable {
+                Role::Button
+            } else {
+                Role::ListItem
+            })
             .aria_label(self.title.clone())
             .aria_selected(self.selected)
-            .when_some(self.description.clone(), |row, text| {
+            .when_some(accessibility_description, |row, text| {
                 row.aria_description(text)
             })
             .when_some(self.place, |row, (at, of)| {
                 row.aria_position_in_set(at).aria_size_of_set(of)
             })
             .flex()
+            .when(wrap_text, |row| row.flex_shrink_0())
             .items_center()
-            .gap_3()
-            .px_3()
+            .when(compact_wrap_chrome, |row| row.gap_3().px_3())
+            .when(!compact_wrap_chrome, |row| row.gap_3().px_3())
             .py_1p5()
+            .when(trailing_below, |row| {
+                row.items_start()
+                    .px(theme.touch_spacing() * 1.5)
+                    .py(theme.touch_spacing() * 0.75)
+                    .gap(theme.touch_spacing() * 1.5)
+            })
             .min_h(theme.control_height(ControlSize::Lg))
             .map(|row| theme.touch_target(row))
             .rounded(theme.radius(Radius::Md))
@@ -178,6 +257,9 @@ impl RenderOnce for ListItem {
                     .bg(colors.active)
             })
             .when(self.disabled, |row| row.opacity(0.5))
+            .when_some(focus.filter(|_| pressable), |row, focus| {
+                row.track_focus(&focus).focus_ring(cx)
+            })
             .when_some(self.on_click.filter(|_| pressable), |row, on_click| {
                 row.cursor_pointer()
                     .when(!self.selected, |row| {
@@ -185,7 +267,11 @@ impl RenderOnce for ListItem {
                             // A phone never hovers, so the press itself shows the row pressed.
                             .active(|style| style.bg(colors.hover))
                     })
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .when(!self.tabbable, |row| {
+                        row.on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.prevent_default()
+                        })
+                    })
                     .on_click(move |event, window, cx| on_click(event, window, cx))
             })
             .children(self.leading.map(|leading| div().flex_none().child(leading)))
@@ -196,7 +282,8 @@ impl RenderOnce for ListItem {
                     .flex()
                     .flex_col()
                     .child(
-                        line(self.title)
+                        line(self.title, !title_is_filename)
+                            .debug_selector(move || title_selector)
                             .text_size(theme.text_size(TextSize::Base))
                             .when(self.strong, |title| title.font_weight(FontWeight::SEMIBOLD))
                             .when(self.struck, |title| title.line_through())
@@ -207,26 +294,49 @@ impl RenderOnce for ListItem {
                             }),
                     )
                     .children(self.description.map(|text| {
-                        line(text.clone())
-                            .debug_selector(|| format!("item-description-{text}"))
+                        line(text.clone(), true)
+                            .debug_selector(move || description_selector)
                             .text_size(theme.text_size(TextSize::Sm))
                             .text_color(colors.fg_muted)
                     }))
                     .children(self.detail.map(|text| {
-                        line(text)
+                        line(text, true)
                             .text_size(theme.text_size(TextSize::Sm))
                             .text_color(colors.fg_subtle)
+                    }))
+                    .children(below.map(|actions| {
+                        div()
+                            .when(automatic_trailing_below, |trailing| {
+                                trailing
+                                    .debug_selector(move || below_selector)
+                                    .text_size(theme.text_size(TextSize::Sm))
+                                    .text_color(colors.fg_subtle)
+                                    .whitespace_normal()
+                            })
+                            .w_full()
+                            .min_w_0()
+                            .mt(theme.touch_spacing())
+                            .child(actions)
                     })),
             )
-            .children(self.trailing.map(|trailing| {
+            .children(trailing.map(|trailing| {
                 div()
+                    .debug_selector(move || trailing_selector)
                     .flex_none()
                     .text_size(theme.text_size(TextSize::Sm))
                     .text_color(colors.fg_subtle)
                     .child(trailing)
-            }))
+            }));
+        if self.disabled {
+            A11yDisabled::new(row).into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// Rows in a column; `divided` draws a hairline between them.
 #[derive(IntoElement, Default)]

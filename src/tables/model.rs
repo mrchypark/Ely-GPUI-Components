@@ -119,7 +119,7 @@ mod tests {
     fn numbers_sort_by_value_and_words_ignore_case() {
         let rows = rows();
         let sorted = |col: usize, rising: bool| {
-            crate::tables::rules::sorted_by(&rows, vec![0, 1, 2, 3], &[(col, rising)])
+            crate::tables::rules::sorted_by(&rows, vec![0, 1, 2, 3], &[(col, rising)], false)
         };
         assert_eq!(sorted(1, true), [1, 2, 0, 3], "ties keep their order");
         assert_eq!(sorted(1, false), [3, 0, 1, 2]);

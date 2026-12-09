@@ -400,7 +400,7 @@ impl RenderOnce for CandlestickChart {
                 .map(|(name, _)| name.clone()),
             drawings: marks.clone(),
         };
-        let words = labels(
+        let (header, words) = labels(
             &axes,
             (&shown, &self.candles),
             (&drawn, &studied),
@@ -434,10 +434,7 @@ impl RenderOnce for CandlestickChart {
             },
         };
         let height = sizes.height + sizes.height * 0.3 * self.studies.len() as f32;
-        let mut root = div()
-            .debug_selector(|| "chart-root".into())
-            .relative()
-            .h(height);
+        let mut root = div().flex().flex_col().h(height);
         root.style().refine(self.base.style());
         let steering = Steering {
             stage: stage.clone(),
@@ -449,11 +446,19 @@ impl RenderOnce for CandlestickChart {
             tool: self.tool,
             on_draw: self.on_draw.clone(),
         };
-        steering
-            .attach(root.id((self.id.clone(), "market")))
+        let plot = steering
+            .attach(
+                div()
+                    .debug_selector(|| "chart-root".into())
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .id((self.id.clone(), "market")),
+            )
             .child(drawing(scene))
             .children(words)
-            .child(measure(stage, |stage| &mut stage.bounds))
+            .child(measure(stage, |stage| &mut stage.bounds));
+        root.children(header).child(plot)
     }
 }
 

@@ -1,6 +1,6 @@
 use gpui::{
-    App, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, relative,
+    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div, relative,
 };
 
 use super::quotes::{PriceChangeBadge, QuoteCard, price};
@@ -286,7 +286,8 @@ impl RenderOnce for MarketOverview {
                     );
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(gpui::rems(15.0))
+                        .debug_selector(move || format!("market-overview-card-{ix}"))
                         .child(if red_up { card.red_up() } else { card })
                 });
         let mut movers = self.movers;
@@ -342,7 +343,7 @@ impl RenderOnce for MarketOverview {
             .flex_col()
             .gap_4()
             .children(self.status)
-            .child(div().flex().gap_4().children(cards))
+            .child(div().flex().flex_wrap().gap_4().children(cards))
             .child(
                 div()
                     .flex()

@@ -33,6 +33,7 @@ pub struct PinnedMessages {
     messages: Vec<PinnedMessage>,
     on_open: Option<OnValue>,
     on_unpin: Option<OnValue>,
+    disabled: bool,
 }
 
 impl PinnedMessages {
@@ -54,6 +55,7 @@ impl PinnedMessages {
             messages,
             on_open: None,
             on_unpin: None,
+            disabled: false,
         }
     }
 
@@ -74,6 +76,11 @@ impl PinnedMessages {
         self.on_unpin = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for PinnedMessages {
@@ -82,6 +89,7 @@ impl RenderOnce for PinnedMessages {
         let colors = &theme.colors;
         let now = Timestamp::now();
         let count = self.messages.len();
+        let disabled = self.disabled;
         let rows = self.messages.iter().fold(
             SelectableList::new((self.id.clone(), "pins")),
             |list, message| {
@@ -107,6 +115,7 @@ impl RenderOnce for PinnedMessages {
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
                             .tooltip(i18n::text(cx, "messaging.unpin", &[]))
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
                                 log::info!("pinned messages: unpin {key}");
                                 unpin(&key, window, cx)
@@ -178,10 +187,11 @@ impl RenderOnce for PinnedMessages {
             .children(empty)
             .when(count > 0, |pins| {
                 pins.child(
-                    rows.on_change(move |keys, window, cx| {
-                        picked(keys.first().expect("a pick names a message"), window, cx)
-                    })
-                    .on_activate(move |key, window, cx| open(key, window, cx)),
+                    rows.disabled(disabled)
+                        .on_change(move |keys, window, cx| {
+                            picked(keys.first().expect("a pick names a message"), window, cx)
+                        })
+                        .on_activate(move |key, window, cx| open(key, window, cx)),
                 )
             })
     }

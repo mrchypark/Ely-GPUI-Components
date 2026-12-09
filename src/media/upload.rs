@@ -34,6 +34,7 @@ pub struct ImageUpload {
     on_pick: Option<OnPath>,
     on_crop: Option<OnCrop>,
     on_remove: Option<Run>,
+    disabled: bool,
 }
 
 impl ImageUpload {
@@ -47,6 +48,7 @@ impl ImageUpload {
             on_pick: None,
             on_crop: None,
             on_remove: None,
+            disabled: false,
         }
     }
 
@@ -71,15 +73,34 @@ impl ImageUpload {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the picture visible while rejecting pick, crop, and remove changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ImageUpload {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pick = self.on_pick.clone();
+        let disabled = self.disabled;
+        let enabled = window.use_keyed_state((self.id.clone(), "enabled"), cx, |_, _| true);
+        if *enabled.read(cx) != !disabled {
+            enabled.update(cx, |enabled, _| *enabled = !disabled);
+        }
+        let pick = self.on_pick.clone().map(|pick| {
+            let enabled = enabled.clone();
+            Rc::new(move |path: PathBuf, window: &mut Window, cx: &mut App| {
+                if *enabled.read(cx) {
+                    pick(path, window, cx);
+                }
+            }) as OnPath
+        });
         let Some(path) = self.picked else {
             return DropZone::new((self.id.clone(), "drop"))
                 .hint("PNG, JPEG, GIF or WebP")
                 .kinds(&PICTURES)
+                .disabled(disabled)
                 .when_some(pick, |zone, pick| {
                     zone.on_drop(move |mut paths, window, cx| pick(paths.remove(0), window, cx))
                 })
@@ -108,7 +129,9 @@ impl RenderOnce for ImageUpload {
             }
             _ => None,
         };
-        if let (Some((_, fitted)), None, Some(on_crop)) = (opened, self.crop, self.on_crop.clone())
+        if !disabled
+            && let (Some((_, fitted)), None, Some(on_crop)) =
+                (opened, self.crop, self.on_crop.clone())
             && !told.read(cx).fitted
         {
             log::info!("image upload: {name} opened, crop fitted to {fitted:?}");
@@ -126,7 +149,9 @@ impl RenderOnce for ImageUpload {
         let replace = pick.map(|pick| {
             let what = SharedString::from(format!("image upload {:?}", self.id));
             Button::new((self.id.clone(), "replace"), "Replace")
+                .debug_selector(|| "image-upload-replace".into())
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     let pick = pick.clone();
                     browse(
@@ -141,8 +166,10 @@ impl RenderOnce for ImageUpload {
         });
         let remove = self.on_remove.map(|remove| {
             Button::new((self.id.clone(), "remove"), "Remove")
+                .debug_selector(|| "image-upload-remove".into())
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("image upload: removed");
                     remove(window, cx)
@@ -158,11 +185,11 @@ impl RenderOnce for ImageUpload {
                     self.crop.unwrap_or(fitted),
                 )
                 .aspect(self.aspect);
-                match self.on_crop {
-                    Some(on_crop) => {
+                match (disabled, self.on_crop) {
+                    (false, Some(on_crop)) => {
                         cropper.on_change(move |crop, window, cx| on_crop(crop, window, cx))
                     }
-                    None => cropper,
+                    _ => cropper,
                 }
                 .into_any_element()
             }

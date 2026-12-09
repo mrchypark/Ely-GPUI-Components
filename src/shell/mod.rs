@@ -31,7 +31,7 @@ pub use frame::ResizeBorder;
 pub use native::{TrayIcon, TrayItem, dock_badge, set_dock_badge};
 pub(crate) use status::connectivity_dot;
 pub use status::{Connectivity, OfflineIndicator, ZoomControl, ZoomStep};
-pub use switcher::WindowSwitcher;
+pub use switcher::{WindowSwitcher, WindowSwitcherItem};
 pub use tabs::{TabBar, WindowTab};
 pub use update::{UpdateBanner, UpdateDialog, UpdateState};
 pub use vibrancy::Vibrancy;

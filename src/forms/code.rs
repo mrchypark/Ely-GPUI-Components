@@ -201,6 +201,9 @@ impl RenderOnce for CodeInput {
             "a code input is one line; JsonInput takes several"
         );
         div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .font_family(cx.theme().mono_family.clone())
             .child(Input::new(&self.state).size(self.size))
     }
@@ -230,6 +233,9 @@ impl RenderOnce for JsonInput {
         let theme = cx.theme();
         let state = self.state.clone();
         let content = div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_1()
@@ -248,18 +254,24 @@ impl RenderOnce for JsonInput {
                         .child(problem),
                 )
             });
-        div().relative().w_full().child(content).child(
-            canvas(
-                move |bounds, _, cx| {
-                    state.update(cx, |input, _| input.set_reveal_bounds(bounds));
-                },
-                |_, _, _, _| {},
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
+            .child(content)
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        state.update(cx, |input, _| input.set_reveal_bounds(bounds));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
     }
 }
 

@@ -145,6 +145,7 @@ pub struct Favorites {
     on_open: Option<OnValue>,
     on_unpin: Option<OnValue>,
     on_move: Option<OnMove>,
+    disabled: bool,
 }
 
 impl Favorites {
@@ -155,6 +156,7 @@ impl Favorites {
             on_open: None,
             on_unpin: None,
             on_move: None,
+            disabled: false,
         }
     }
 
@@ -182,6 +184,11 @@ impl Favorites {
         self.on_move = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Favorites {
@@ -189,9 +196,10 @@ impl RenderOnce for Favorites {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let moved = self.on_move.clone();
+        let disabled = self.disabled;
         let list = self.pages.iter().fold(
             Reorder::new((self.id.clone(), "pages")).on_reorder(move |from, to, window, cx| {
-                if let Some(moved) = &moved {
+                if !disabled && let Some(moved) = &moved {
                     log::info!("favorites: {from} to {to}");
                     moved(from, to, window, cx);
                 }
@@ -204,7 +212,19 @@ impl RenderOnce for Favorites {
                 );
                 let group = SharedString::from(format!("favorite-{}", page.key));
                 let unpin_key = key.clone();
+                let open_selector = key.clone();
                 let selector = key.clone();
+                let open_key = key.clone();
+                let open_button =
+                    Button::new((self.id.clone(), format!("open-{key}")), page.title.clone())
+                        .debug_selector(move || format!("favorite-open-{open_selector}"))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Sm)
+                        .full_width()
+                        .disabled(disabled || open.is_none())
+                        .when_some(open, move |button, open| {
+                            button.on_click(move |_, window, cx| open(&open_key, window, cx))
+                        });
                 list.row(
                     page.key.clone(),
                     div()
@@ -216,14 +236,10 @@ impl RenderOnce for Favorites {
                         .px_2()
                         .py_1()
                         .rounded(theme.radius(Radius::Sm))
-                        .cursor_pointer()
                         .hover(|row| row.bg(colors.hover))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .when_some(open, |row, open| {
-                            row.on_click(move |_, window, cx| open(&key, window, cx))
-                        })
                         .child(page.icon.clone())
-                        .child(div().flex_1().min_w_0().child(page.title.clone()))
+                        .child(div().flex_1().min_w_0().child(open_button))
                         .child(
                             favorite_tools(group, theme.touch_mode)
                                 .id((self.id.clone(), format!("unpin-host-{selector}")))
@@ -237,7 +253,7 @@ impl RenderOnce for Favorites {
                                     .debug_selector(move || format!("favorite-remove-{selector}"))
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
-                                    .disabled(unpin.is_none())
+                                    .disabled(disabled || unpin.is_none())
                                     .tooltip("Remove from favorites")
                                     .when_some(
                                         unpin,
@@ -286,6 +302,7 @@ pub struct TrashBin {
     on_restore: Option<OnValue>,
     on_delete: Option<OnValue>,
     on_empty: Option<Run>,
+    disabled: bool,
 }
 
 impl TrashBin {
@@ -298,6 +315,7 @@ impl TrashBin {
             on_restore: None,
             on_delete: None,
             on_empty: None,
+            disabled: false,
         }
     }
 
@@ -321,12 +339,19 @@ impl TrashBin {
         self.on_empty = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps deleted pages visible while preventing restore, delete, and empty actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for TrashBin {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
+        let disabled = self.disabled;
         if self.pages.is_empty() {
             return EmptyState::new(
                 (self.id.clone(), "empty"),
@@ -360,6 +385,7 @@ impl RenderOnce for TrashBin {
                             ConfirmMode::Twice,
                         )
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_confirm(move |window, cx| {
                             log::info!("trash: emptied");
                             empty(window, cx)
@@ -405,6 +431,7 @@ impl RenderOnce for TrashBin {
                         Button::new((self.id.clone(), format!("restore-{key}")), "Restore")
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(disabled)
                             .when_some(restore, |button, restore| {
                                 button.on_click(move |_, window, cx| {
                                     log::info!("trash: restore {restore_key}");
@@ -420,6 +447,7 @@ impl RenderOnce for TrashBin {
                             ConfirmMode::Twice,
                         )
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_confirm(move |window, cx| {
                             log::info!("trash: delete {gone} for good");
                             delete(&gone, window, cx)

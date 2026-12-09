@@ -43,6 +43,7 @@ pub struct QueryHistory {
     search: gpui::Entity<TextInput>,
     now: Timestamp,
     on_run: Option<OnKey>,
+    disabled: Option<bool>,
 }
 
 impl QueryHistory {
@@ -59,7 +60,13 @@ impl QueryHistory {
             search: search.clone(),
             now,
             on_run: None,
+            disabled: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
     }
 
     pub fn on_run(
@@ -86,6 +93,13 @@ pub(crate) fn summary(run: &QueryRun, now: Timestamp) -> String {
 
 impl RenderOnce for QueryHistory {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(disabled) = self.disabled
+            && self.search.read(cx).is_disabled() != disabled
+        {
+            self.search
+                .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
+        let disabled = self.disabled.unwrap_or(false);
         let query = self.search.read(cx).text().trim().to_lowercase();
         let theme = cx.theme();
         let (good, bad) = (theme.colors.success, theme.colors.danger);
@@ -113,9 +127,9 @@ impl RenderOnce for QueryHistory {
             .flex_col()
             .gap_2()
             .child(Input::new(&self.search).prefix(Icon::new(IconName::Search).size(IconSize::Sm)))
-            .child(list.on_activate(move |key, window, cx| {
+            .child(list.disabled(disabled).on_activate(move |key, window, cx| {
                 log::info!("query history: run {key} again");
-                if let Some(on_run) = &on_run {
+                if !disabled && let Some(on_run) = &on_run {
                     on_run(key, window, cx);
                 }
             }))

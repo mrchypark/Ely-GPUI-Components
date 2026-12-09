@@ -91,6 +91,44 @@ fn a_press_on_a_card_names_its_event_and_makes_nothing(cx: &mut TestAppContext) 
     assert_eq!(heard(&host, cx), ["event review"]);
 }
 
+fn disabled_grid(_: &Planning, owner: Entity<Planning>) -> gpui::AnyElement {
+    let (made, moved, pressed) = (owner.clone(), owner.clone(), owner);
+    let review = Event::timed("review", "Review", at(22, 13), at(22, 14), 0);
+    div()
+        .h(px(600.0))
+        .child(
+            TimeGrid::new("grid", [date(2026, 9, 22)], [review])
+                .zone(TimeZone::UTC)
+                .now(at(22, 12))
+                .disabled(true)
+                .on_create(move |start, end, _, cx| note(&made, format!("made {start} {end}"), cx))
+                .on_resize(move |key, end, _, cx| note(&moved, format!("end {key} {end}"), cx))
+                .on_event(move |key, _, cx| note(&pressed, format!("event {key}"), cx)),
+        )
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_disabled_grid_keeps_cards_and_time_changes_inert(cx: &mut TestAppContext) {
+    let (host, cx) = planning(disabled_grid, cx);
+    let card = cx
+        .debug_bounds("event-card review")
+        .expect("the disabled event still draws");
+    cx.simulate_click(card.center(), Modifiers::none());
+    let column = column(cx);
+    let x = column.center().x;
+    drag(
+        point(x, at_minute(column, 16.0 * 60.0 + 4.0)),
+        point(x, at_minute(column, 17.0 * 60.0 + 28.0)),
+        cx,
+    );
+    assert!(
+        cx.debug_bounds("end review 2026-09-22").is_none(),
+        "a disabled grid does not expose a resize handle"
+    );
+    assert!(heard(&host, cx).is_empty());
+}
+
 #[gpui::test]
 fn the_now_line_sits_at_its_minute_on_today(cx: &mut TestAppContext) {
     let (_, cx) = planning(grid, cx);

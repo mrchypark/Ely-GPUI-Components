@@ -62,6 +62,7 @@ pub struct Dock {
     center: Center,
     content: Content,
     dragging: bool,
+    compact: bool,
 }
 
 impl Dock {
@@ -80,6 +81,20 @@ impl Dock {
             center: Rc::new(center),
             content: Rc::new(content),
             dragging: false,
+            compact: false,
+        }
+    }
+
+    /// Stack dock regions when the host has chosen a compact layout.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
         }
     }
 

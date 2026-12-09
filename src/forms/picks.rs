@@ -104,6 +104,7 @@ pub(crate) struct Finder {
     pub query: String,
     cursor: usize,
     columns: usize,
+    disabled: bool,
     scroll: UniformListScrollHandle,
 }
 
@@ -121,6 +122,7 @@ pub(crate) fn finder(
             query: String::new(),
             cursor: 0,
             columns: 0,
+            disabled: false,
             scroll: UniformListScrollHandle::new(),
         },
     );
@@ -136,6 +138,16 @@ pub(crate) fn finder(
         });
     }
     finder
+}
+
+/// Makes a picker grid read-only while preserving its search and current selection.
+pub(crate) fn set_finder_disabled(finder: &Entity<Finder>, disabled: bool, cx: &mut App) {
+    finder.update(cx, |finder, cx| {
+        finder.disabled = disabled;
+        finder
+            .search
+            .update(cx, |search, cx| search.set_disabled(disabled, cx));
+    });
 }
 
 pub(crate) type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -160,7 +172,8 @@ pub(crate) fn grid(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let focus = tab_stop((grid.id.clone(), "grid").into(), true, window, cx);
+    let disabled = finder.read(cx).disabled;
+    let focus = tab_stop((grid.id.clone(), "grid").into(), !disabled, window, cx);
     let focused = focus.is_focused(window);
     let count = grid.names.len();
     let (search, cursor, scroll) = {
@@ -190,13 +203,13 @@ pub(crate) fn grid(
     let (into, enter, keys) = (focus.clone(), grid.pick.clone(), grid.pick.clone());
     let field = div()
         .capture_action(move |_: &Down, window, cx| {
-            if count > 0 {
+            if !disabled && count > 0 {
                 cx.stop_propagation();
                 window.focus(&into, cx);
             }
         })
         .capture_action(move |_: &Enter, window, cx| {
-            if count > 0 {
+            if !disabled && count > 0 {
                 cx.stop_propagation();
                 enter(cursor, window, cx);
             }
@@ -260,18 +273,21 @@ pub(crate) fn grid(
                                 .border_1()
                                 .border_color(ring)
                                 .when(selected == Some(ix), |cell| cell.bg(colors.active))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.hover))
+                                .when(!disabled, |cell| {
+                                    cell.cursor_pointer().hover(|style| style.bg(colors.hover))
+                                })
                                 // A phone never hovers, so the press itself shows the cell.
                                 .active(|style| style.bg(colors.hover))
                                 .map(|cell| theme.touch_target(cell))
                                 .tooltip(Tooltip::text(name))
-                                .on_click(move |_, window, cx| {
-                                    clicked.update(cx, |finder, cx| {
-                                        finder.cursor = ix;
-                                        cx.notify();
-                                    });
-                                    pick(ix, window, cx);
+                                .when(!disabled, move |cell| {
+                                    cell.on_click(move |_, window, cx| {
+                                        clicked.update(cx, |finder, cx| {
+                                            finder.cursor = ix;
+                                            cx.notify();
+                                        });
+                                        pick(ix, window, cx);
+                                    })
                                 })
                                 .child(draw(ix, cx))
                                 .when(ix == cursor, |cell| {
@@ -290,28 +306,30 @@ pub(crate) fn grid(
         .track_scroll(&scroll)
         .h(theme.list_max_height());
         div()
-            .track_focus(&focus)
-            .on_key_down(move |event, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if matches!(key, "enter" | "space") {
-                    cx.stop_propagation();
-                    keys(cursor, window, cx);
-                    return;
-                }
-                let Some(to) = stepped(&key_rows, cursor, key) else {
-                    return;
-                };
-                cx.stop_propagation();
-                let strategy = if to < cursor {
-                    ScrollStrategy::Top
-                } else {
-                    ScrollStrategy::Bottom
-                };
-                place.scroll_to_item(row_of(&key_rows, to), strategy);
-                moved.update(cx, |finder, cx| {
-                    finder.cursor = to;
-                    cx.notify();
-                });
+            .when(!disabled, |list| {
+                list.track_focus(&focus)
+                    .on_key_down(move |event, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if matches!(key, "enter" | "space") {
+                            cx.stop_propagation();
+                            keys(cursor, window, cx);
+                            return;
+                        }
+                        let Some(to) = stepped(&key_rows, cursor, key) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        let strategy = if to < cursor {
+                            ScrollStrategy::Top
+                        } else {
+                            ScrollStrategy::Bottom
+                        };
+                        place.scroll_to_item(row_of(&key_rows, to), strategy);
+                        moved.update(cx, |finder, cx| {
+                            finder.cursor = to;
+                            cx.notify();
+                        });
+                    })
             })
             .child(list)
             .into_any_element()

@@ -94,9 +94,24 @@ pub(crate) fn paint_shape(
             finish(outline(&corners, origin, stroke, true), ink, window);
         }
         ShapeKind::Line(end) | ShapeKind::Arrow(end) => {
-            let (from, to) = (end.opposite().of(&frame), end.of(&frame));
-            finish(outline(&[from, to], origin, stroke, false), ink, window);
+            let points: Vec<(f32, f32)> = shape
+                .points
+                .as_deref()
+                .filter(|points| points.len() >= 2)
+                .map(|points| {
+                    points
+                        .iter()
+                        .map(|(x, y)| view.to_view((shape.frame.x + x, shape.frame.y + y)))
+                        .collect()
+                })
+                .unwrap_or_else(|| {
+                    let (from, to) = (end.opposite().of(&frame), end.of(&frame));
+                    vec![from, to]
+                });
+            finish(outline(&points, origin, stroke, false), ink, window);
             if matches!(shape.kind, ShapeKind::Arrow(_)) {
+                let from = points[points.len() - 2];
+                let to = *points.last().expect("a line has a last point");
                 finish(solid(&head(from, to, stroke), origin), ink, window);
             }
         }

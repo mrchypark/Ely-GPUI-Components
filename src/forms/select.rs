@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
-    Stateful, Styled, Window, canvas, div, prelude::*,
+    App, Bounds, Div, Element, ElementId, Entity, FocusHandle, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton, ParentElement, Pixels,
+    RenderOnce, Role, ScrollHandle, SharedString, Stateful, Styled, Window, canvas, div,
+    prelude::*,
 };
 
 use super::{
@@ -19,15 +20,9 @@ use crate::{
     typography::Ellipsis,
 };
 
-/// An open list's place and cursor, kept between frames.
-#[derive(Default)]
-pub(crate) struct Picker {
-    pub open: bool,
-    pub highlighted: usize,
-    pub anchor: Bounds<Pixels>,
-    pub scroll: ScrollHandle,
-    pub revealed: Option<usize>,
-}
+#[path = "select_a11y.rs"]
+mod a11y;
+pub(crate) use a11y::{A11yDisabled, Picker};
 
 impl Picker {
     pub fn show(state: &Entity<Picker>, open: bool, highlighted: usize, cx: &mut App) {
@@ -88,15 +83,19 @@ pub(crate) fn field_button(
     focus: &FocusHandle,
     size: ControlSize,
     disabled: bool,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    let focused = !disabled && focus.is_focused(window);
+    if disabled && focus.is_focused(window) {
+        window.blur(cx);
+    }
     let theme = cx.theme();
     let colors = &theme.colors;
     div()
         .debug_selector(|| "field-root".into())
         .id(id)
-        .track_focus(focus)
+        .when(!disabled, |field| field.track_focus(focus))
         .relative()
         .flex()
         .items_center()
@@ -106,7 +105,7 @@ pub(crate) fn field_button(
         .px(theme.control_padding(size))
         .rounded(theme.radius(Radius::Md))
         .border_1()
-        .border_color(if focus.is_focused(window) {
+        .border_color(if focused {
             colors.focus
         } else {
             colors.border_strong
@@ -146,6 +145,7 @@ pub(crate) struct Listing<'a> {
     pub rows: Rc<Vec<Choice>>,
     pub selected: Option<&'a SharedString>,
     pub focused: bool,
+    pub rtl: bool,
 }
 
 /// Opens `list` from `trigger`: a press or Down toggles it, arrows walk it, Enter picks, Escape or blur closes.
@@ -161,6 +161,7 @@ pub(crate) fn listing(
         rows,
         selected,
         focused,
+        rtl,
     } = list;
     let picker = window.use_keyed_state((id.clone(), "picker"), cx, |_, _| Picker::default());
     if picker.read(cx).open && !focused {
@@ -246,7 +247,7 @@ pub(crate) fn listing(
                     scroll: Some(&scroll),
                     reveal,
                 }
-                .render(window, cx),
+                .render_with_direction(rtl, window, cx),
             )
         })
 }
@@ -261,6 +262,7 @@ pub struct Select {
     label: Option<SharedString>,
     size: ControlSize,
     disabled: bool,
+    rtl: bool,
     on_change: Option<OnValue>,
 }
 
@@ -274,6 +276,7 @@ impl Select {
             label: None,
             size: ControlSize::default(),
             disabled: false,
+            rtl: false,
             on_change: None,
         }
     }
@@ -301,6 +304,12 @@ impl Select {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Mirrors the trigger's text and chevron without changing the default menu.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 
@@ -332,7 +341,6 @@ impl RenderOnce for Select {
             .as_ref()
             .and_then(|value| choices.iter().find(|choice| choice.value == *value))
             .cloned();
-        let colors = &cx.theme().colors;
         let trigger = field_button(
             self.id.clone(),
             &focus,
@@ -340,44 +348,47 @@ impl RenderOnce for Select {
             self.disabled,
             window,
             cx,
-        )
-        .role(Role::ComboBox)
-        .aria_placeholder(self.placeholder.clone())
-        .when_some(self.label.clone(), |trigger, label| {
-            trigger.aria_label(label)
-        })
-        .when_some(shown.as_ref(), |trigger, choice| {
-            trigger.aria_value(choice.label.clone())
-        })
-        .when(self.disabled, |trigger| {
-            trigger.aria_description(i18n::text(cx, "state.unavailable", &[]))
-        })
-        .when_some(
-            shown.as_ref().and_then(|choice| choice.icon),
-            |trigger, icon| {
-                trigger.child(Icon::new(icon).size(IconSize::Sm).color(colors.fg_muted))
-            },
-        )
-        .when_some(
-            shown.as_ref().and_then(|choice| choice.avatar.clone()),
-            |trigger, name| {
-                let id = (self.id.clone(), "avatar");
-                trigger.child(Avatar::new(id, name).size(AvatarSize::Xs))
-            },
-        )
-        .child(field_text(
-            shown.map(|choice| choice.label),
-            self.placeholder,
-            self.disabled,
-            cx,
-        ))
-        .child(
-            Icon::new(IconName::ChevronsUpDown)
-                .size(IconSize::Xs)
-                .color(colors.fg_subtle),
         );
+        let colors = &cx.theme().colors;
+        let trigger = trigger
+            .role(Role::ComboBox)
+            .when(self.rtl, |trigger| trigger.flex_row_reverse().text_right())
+            .aria_placeholder(self.placeholder.clone())
+            .when_some(self.label.clone(), |trigger, label| {
+                trigger.aria_label(label)
+            })
+            .when_some(shown.as_ref(), |trigger, choice| {
+                trigger.aria_value(choice.label.clone())
+            })
+            .when(self.disabled, |trigger| {
+                trigger.aria_description(i18n::text(cx, "state.unavailable", &[]))
+            })
+            .when_some(
+                shown.as_ref().and_then(|choice| choice.icon),
+                |trigger, icon| {
+                    trigger.child(Icon::new(icon).size(IconSize::Sm).color(colors.fg_muted))
+                },
+            )
+            .when_some(
+                shown.as_ref().and_then(|choice| choice.avatar.clone()),
+                |trigger, name| {
+                    let id = (self.id.clone(), "avatar");
+                    trigger.child(Avatar::new(id, name).size(AvatarSize::Xs))
+                },
+            )
+            .child(field_text(
+                shown.map(|choice| choice.label),
+                self.placeholder,
+                self.disabled,
+                cx,
+            ))
+            .child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(IconSize::Xs)
+                    .color(colors.fg_subtle),
+            );
         if self.disabled {
-            return trigger;
+            return A11yDisabled::new(trigger).into_any_element();
         }
         let (id, on_change) = (self.id.clone(), self.on_change);
         let list = Listing {
@@ -385,6 +396,7 @@ impl RenderOnce for Select {
             rows: choices,
             selected: self.selected.as_ref(),
             focused: focus.is_focused(window),
+            rtl: self.rtl,
         };
         listing(
             list,
@@ -398,5 +410,10 @@ impl RenderOnce for Select {
             window,
             cx,
         )
+        .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "select_tests.rs"]
+mod tests;

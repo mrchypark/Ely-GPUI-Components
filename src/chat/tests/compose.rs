@@ -3,6 +3,7 @@ use gpui::{
     Modifiers, ParentElement, Render, SharedString, Styled, TestAppContext, VisualTestContext,
     Window, div, point, px,
 };
+use serde_json::Value;
 
 use super::settle;
 use crate::{
@@ -108,6 +109,26 @@ fn text(compose: &Entity<Compose>, cx: &mut VisualTestContext) -> String {
     cx.update(|_, cx| compose.read(cx).field.read(cx).text().to_string())
 }
 
+/// A root-disabled composer keeps its draft readable without allowing a send.
+struct DisabledCompose {
+    field: Entity<TextInput>,
+    sent: usize,
+    typing: usize,
+}
+
+impl Render for DisabledCompose {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (send, typing) = (cx.entity(), cx.entity());
+        div().size_full().child(
+            PromptInput::new("disabled-compose", &self.field, move |_, cx| {
+                send.update(cx, |compose, _| compose.sent += 1)
+            })
+            .on_typing(move |_, _, cx| typing.update(cx, |compose, _| compose.typing += 1))
+            .disabled(true),
+        )
+    }
+}
+
 #[gpui::test]
 fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
     let (compose, cx) = open(false, summarize(), cx);
@@ -129,6 +150,82 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
         text(&compose, cx),
         "lift\ntone",
         "Enter sends without a new line"
+    );
+}
+
+#[gpui::test]
+fn a_disabled_composer_keeps_its_draft_visible_but_inert(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Theme::init(cx);
+        forms::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let field = cx.new(|window_cx| TextInput::new(window, window_cx).multi_line(1, 8));
+        field.update(cx, |field, cx| field.set_text("kept draft", cx));
+        DisabledCompose {
+            field,
+            sent: 0,
+            typing: 0,
+        }
+    });
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+
+    assert!(host.read_with(cx, |host, cx| host.field.read(cx).is_disabled()));
+    assert_eq!(
+        host.read_with(cx, |host, cx| host.field.read(cx).text().to_string()),
+        "kept draft"
+    );
+    cx.simulate_input(" changed");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("a tree was captured")),
+    )
+    .expect("accessibility tree JSON");
+    let sends: Vec<_> = tree["nodes"]
+        .as_object()
+        .expect("accessibility nodes")
+        .values()
+        .filter(|node| node["aria"]["label"] == "Send")
+        .map(|node| {
+            (
+                node["accesskit_id"]
+                    .as_str()
+                    .expect("send node ID")
+                    .parse::<u64>()
+                    .expect("numeric send node ID"),
+                node["aria"]["description"] == "Unavailable",
+                node["aria"]["on_action"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sends.len(),
+        1,
+        "disabled composer keeps Send visible: {tree}"
+    );
+    assert!(
+        sends.iter().all(|(_, disabled, actions)| {
+            *disabled
+                && !actions
+                    .iter()
+                    .any(|action| action == "Click" || action == "Focus")
+        }),
+        "disabled send semantics: {sends:?}"
+    );
+    assert_eq!(sends.len(), 1);
+    assert!(sends[0].1 && !sends[0].2.iter().any(|a| a == "Click" || a == "Focus"));
+    cx.run_until_parked();
+    assert_eq!(host.read_with(cx, |host, _| host.sent), 0);
+    assert_eq!(host.read_with(cx, |host, _| host.typing), 0);
+    assert_eq!(
+        host.read_with(cx, |host, cx| host.field.read(cx).text().to_string()),
+        "kept draft"
     );
 }
 

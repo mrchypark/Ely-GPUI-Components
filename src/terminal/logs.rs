@@ -91,6 +91,7 @@ pub struct LogViewer {
     follow: bool,
     on_least: Option<OnLevel>,
     on_follow: Option<OnBool>,
+    disabled: bool,
 }
 
 impl LogViewer {
@@ -103,6 +104,7 @@ impl LogViewer {
             follow: true,
             on_least: None,
             on_follow: None,
+            disabled: false,
         }
     }
 
@@ -119,6 +121,12 @@ impl LogViewer {
 
     pub fn follow(mut self, follow: bool) -> Self {
         self.follow = follow;
+        self
+    }
+
+    /// Keeps the log readable and scrollable while making its controls inert.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -149,10 +157,11 @@ impl RenderOnce for LogViewer {
         }
         let levels = LEVELS.iter().fold(
             SegmentedControl::new((self.id.clone(), "levels"), self.least.word())
-                .size(ControlSize::Sm),
+                .size(ControlSize::Sm)
+                .disabled(self.disabled),
             |control, level| control.segment(level.word(), level.word(), None),
         );
-        let levels = match self.on_least {
+        let levels = match self.on_least.filter(|_| !self.disabled) {
             Some(on_least) => levels.on_change(move |word, window, cx| {
                 let level = LEVELS
                     .into_iter()
@@ -170,13 +179,14 @@ impl RenderOnce for LogViewer {
             self.follow,
         )
         .size(ControlSize::Sm);
-        let (release, follow) = match self.on_follow {
+        let (release, follow) = match self.on_follow.filter(|_| !self.disabled) {
             Some(on_follow) => (
                 Some(on_follow.clone()),
                 follow.on_toggle(move |on, window, cx| on_follow(on, window, cx)),
             ),
             None => (None, follow),
         };
+        let follow = follow.disabled(self.disabled);
         let (lines, painted) = (self.lines.clone(), rows.clone());
         let list = uniform_list(
             (self.id.clone(), "lines"),

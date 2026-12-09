@@ -13,6 +13,7 @@ pub struct CopyableText {
     text: SharedString,
     mono: bool,
     tabular: bool,
+    disabled: bool,
 }
 
 impl CopyableText {
@@ -22,6 +23,7 @@ impl CopyableText {
             text: text.into(),
             mono: false,
             tabular: false,
+            disabled: false,
         }
     }
 
@@ -33,6 +35,12 @@ impl CopyableText {
     /// Figures of one width, so text that changes holds still.
     pub fn tabular(mut self) -> Self {
         self.tabular = true;
+        self
+    }
+
+    /// Leaves the text readable while making its copy control unavailable.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -48,6 +56,6 @@ impl RenderOnce for CopyableText {
             .when(self.mono, |row| row.font_family(mono))
             .when(self.tabular, tabular)
             .child(self.text.clone())
-            .child(CopyButton::new("copy-slot", self.text))
+            .child(CopyButton::new("copy-slot", self.text).disabled(self.disabled))
     }
 }

@@ -1,8 +1,8 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div,
+    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
@@ -14,7 +14,7 @@ use super::{
 use crate::{
     data_display::color_mark,
     forms::OnValue,
-    lists::{ListItem, Sections},
+    lists::{ListItem, SelectableList},
     theme::{ActiveTheme, TextSize},
     typography::{format, fresh},
 };
@@ -56,6 +56,7 @@ pub struct AgendaView {
     zone: Option<TimeZone>,
     today: Option<Date>,
     on_event: Option<OnValue>,
+    disabled: bool,
 }
 
 impl AgendaView {
@@ -73,6 +74,7 @@ impl AgendaView {
             zone: None,
             today: None,
             on_event: None,
+            disabled: false,
         }
     }
 
@@ -96,6 +98,12 @@ impl AgendaView {
         self.on_event = Some(Rc::new(handler));
         self
     }
+
+    /// Shows events without allowing selection, activation, or list focus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for AgendaView {
@@ -113,14 +121,14 @@ impl RenderOnce for AgendaView {
             window.use_keyed_state((self.id.clone(), "picked"), cx, |_, _| None::<SharedString>);
         let theme = cx.theme();
         let mut owners: HashMap<SharedString, SharedString> = HashMap::new();
-        let mut sections = Sections::new(self.id.clone());
+        let mut sections = Vec::new();
         for offset in 0..self.days as i64 {
             let day = self.from.checked_add(offset.days()).expect("a day follows");
             let on = on_day(&self.events, day, &zone);
             if on.is_empty() {
                 continue;
             }
-            let rows = on
+            let rows: Vec<_> = on
                 .into_iter()
                 .map(|event| {
                     let key = SharedString::from(format!("{day}/{}", event.key));
@@ -137,7 +145,7 @@ impl RenderOnce for AgendaView {
                     (key, row)
                 })
                 .collect();
-            sections = sections.section(heading(day, today), rows);
+            sections.push((heading(day, today), rows));
         }
         if owners.is_empty() {
             return div()
@@ -153,7 +161,11 @@ impl RenderOnce for AgendaView {
         let owners = Rc::new(owners);
         let pick: OnValue = {
             let picked = picked.clone();
+            let disabled = self.disabled;
             Rc::new(move |key, _, cx| {
+                if disabled {
+                    return;
+                }
                 picked.update(cx, |picked, cx| {
                     *picked = Some(key.clone());
                     cx.notify();
@@ -161,8 +173,11 @@ impl RenderOnce for AgendaView {
             })
         };
         let open: OnValue = {
-            let (id, on_event) = (self.id.clone(), self.on_event);
+            let (id, on_event, disabled) = (self.id.clone(), self.on_event, self.disabled);
             Rc::new(move |key, window, cx| {
+                if disabled {
+                    return;
+                }
                 let event = owners.get(key).expect("a row names its event");
                 log::info!("agenda view {id:?}: open {event}");
                 if let Some(on_event) = &on_event {
@@ -170,13 +185,65 @@ impl RenderOnce for AgendaView {
                 }
             })
         };
+        let selected = picked.read(cx).clone();
+        let disabled = self.disabled;
+        let sections = sections.into_iter().map(|(title, rows)| {
+            let count = rows.len();
+            let lit = selected
+                .clone()
+                .filter(|key| rows.iter().any(|(each, _)| each == key));
+            let list = rows.into_iter().fold(
+                SelectableList::new((self.id.clone(), format!("section-{title}")))
+                    .label(title.clone())
+                    .disabled(disabled),
+                |list, (key, row)| list.row(key, row),
+            );
+            let (select, activate) = (pick.clone(), open.clone());
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .px_3()
+                        .flex()
+                        .items_baseline()
+                        .gap_2()
+                        .text_size(cx.theme().text_size(TextSize::Xs))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().colors.fg_muted)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().colors.fg_subtle)
+                                .child(count.to_string()),
+                        ),
+                )
+                .child(
+                    list.selected(lit)
+                        .on_change(move |keys, window, cx| {
+                            if disabled {
+                                return;
+                            }
+                            if let Some(key) = keys.first() {
+                                select(key, window, cx);
+                            }
+                        })
+                        .on_activate(move |key, window, cx| {
+                            if !disabled {
+                                activate(key, window, cx);
+                            }
+                        }),
+                )
+        });
         div()
-            .child(
-                sections
-                    .selected(picked.read(cx).clone())
-                    .on_select(pick)
-                    .on_activate(open),
-            )
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(sections)
             .into_any_element()
     }
 }

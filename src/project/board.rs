@@ -408,7 +408,9 @@ impl RenderOnce for KanbanBoard {
         .items_start()
         .gap_3()
         .on_drag_move::<CardDrag>(move |event, _, cx| {
-            if event.drag(cx).owner != owner {
+            let drag = event.drag(cx);
+            let owner_matches = drag.owner == owner;
+            if !owner_matches {
                 return;
             }
             let pointer = event.event.position;
@@ -446,7 +448,8 @@ impl RenderOnce for KanbanBoard {
             });
         })
         .on_drop(move |drag: &CardDrag, window, cx| {
-            if drag.owner != owner {
+            let owner_matches = drag.owner == owner;
+            if !owner_matches {
                 return;
             }
             let Some(held) = drops.update(cx, |hold, cx| {

@@ -3,13 +3,14 @@ use std::{rc::Rc, time::Duration};
 use gpui::{
     Animation, AnimationExt, App, DispatchPhase, ElementId, FontWeight, GestureTuning,
     HitboxBehavior, InteractiveElement, IntoElement, LongPressEvent, MouseButton, MouseMoveEvent,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Task, TouchPhase,
-    Window, canvas, div, prelude::*, relative,
+    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Task,
+    TouchPhase, Window, canvas, div, prelude::*, relative,
 };
 
 use super::button::{ButtonVariant, label_size, tone};
 use crate::{
-    motion,
+    forms::{AccessibleElement, Semantics},
+    i18n, motion,
     primitives::{FocusRing, Icon, IconName},
     theme::{ActiveTheme, ControlSize, Radius},
 };
@@ -53,6 +54,8 @@ pub struct ConfirmButton {
     armed_label: SharedString,
     mode: ConfirmMode,
     size: ControlSize,
+    disabled: bool,
+    full_width: bool,
     on_confirm: Option<OnConfirm>,
 }
 
@@ -72,6 +75,8 @@ impl ConfirmButton {
             label,
             mode,
             size: ControlSize::default(),
+            disabled: false,
+            full_width: false,
             on_confirm: None,
         }
     }
@@ -84,6 +89,17 @@ impl ConfirmButton {
 
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Expands to its parent and wraps its label while preserving confirmation behavior.
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
         self
     }
 
@@ -207,13 +223,17 @@ impl RenderOnce for ConfirmButton {
         } else {
             self.label.clone()
         };
+        let disabled = self.disabled;
+        let full_width = self.full_width;
+        let minimum_height =
+            theme.touch_minimum(theme.control_height(self.size).to_pixels(window.rem_size()));
         let fill = colors.danger.opacity(0.16);
         let handler = self.on_confirm.clone();
         let (press, release, out, click) =
             (state.clone(), state.clone(), state.clone(), state.clone());
         let hold = self.mode == ConfirmMode::Hold;
         let (hold_handler, click_handler) = (handler.clone(), handler);
-        let touch = hold.then(|| {
+        let touch = (!disabled && hold).then(|| {
             let (press_outside, started, handler) =
                 (state.clone(), state.clone(), hold_handler.clone());
             canvas(
@@ -258,9 +278,11 @@ impl RenderOnce for ConfirmButton {
             .absolute()
             .inset_0()
         });
-        div()
+        let body = div()
             .id(self.id)
             .debug_selector(|| "confirm-button".into())
+            .role(Role::Button)
+            .aria_label(label.clone())
             .relative()
             .overflow_hidden()
             .flex()
@@ -278,39 +300,52 @@ impl RenderOnce for ConfirmButton {
             .text_size(theme.text_size(text))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if holding { colors.danger } else { tone.fg })
-            .cursor_pointer()
-            .tab_index(0)
-            .focus_ring(cx)
-            .hover(|style| style.bg(tone.hover))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                if !hold {
-                    return;
-                }
-                begin_hold(&press, &hold_handler, HOLD, window, cx);
+            .when(full_width, |button| {
+                button.w_full().h_auto().min_h(minimum_height).py_0p5()
             })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| let_go(&release, cx))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| let_go(&out, cx))
-            .on_click(move |event, window, cx| {
-                if (hold && !event.is_keyboard()) || click.read(cx).done {
-                    return;
+            .map(|button| {
+                if disabled {
+                    return button
+                        .aria_description(i18n::text(cx, "state.unavailable", &[]))
+                        .opacity(0.45)
+                        .cursor_not_allowed();
                 }
-                if click.read(cx).armed {
-                    confirm_now(&click, &click_handler, window, cx);
-                    return;
-                }
-                log::info!("confirm button: armed");
-                click.update(cx, |confirm, _| {
-                    confirm.holding = false;
-                    confirm.armed = true;
-                    confirm.hold_duration = Duration::ZERO;
-                    confirm.generation += 1;
-                });
-                let timer = expire(&click, ARMED, |confirm| confirm.armed = false, window, cx);
-                click.update(cx, |confirm, cx| {
-                    confirm._timer = Some(timer);
-                    cx.notify();
-                });
+                button
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .focus_ring(cx)
+                    .hover(|style| style.bg(tone.hover))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        if !hold {
+                            return;
+                        }
+                        begin_hold(&press, &hold_handler, HOLD, window, cx);
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_, _, cx| let_go(&release, cx))
+                    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| let_go(&out, cx))
+                    .on_click(move |event, window, cx| {
+                        if (hold && !event.is_keyboard()) || click.read(cx).done {
+                            return;
+                        }
+                        if click.read(cx).armed {
+                            confirm_now(&click, &click_handler, window, cx);
+                            return;
+                        }
+                        log::info!("confirm button: armed");
+                        click.update(cx, |confirm, _| {
+                            confirm.holding = false;
+                            confirm.armed = true;
+                            confirm.hold_duration = Duration::ZERO;
+                            confirm.generation += 1;
+                        });
+                        let timer =
+                            expire(&click, ARMED, |confirm| confirm.armed = false, window, cx);
+                        click.update(cx, |confirm, cx| {
+                            confirm._timer = Some(timer);
+                            cx.notify();
+                        });
+                    })
             })
             .when(holding, |button| {
                 button.child(
@@ -345,7 +380,14 @@ impl RenderOnce for ConfirmButton {
                     button
                 }
             })
-            .child(label)
+            .child(div().min_w_0().child(label));
+        AccessibleElement {
+            body,
+            semantics: Semantics {
+                disabled,
+                ..Default::default()
+            },
+        }
     }
 }
 

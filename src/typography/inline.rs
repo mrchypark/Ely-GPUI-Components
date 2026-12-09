@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, FontWeight, HighlightStyle, IntoElement, Keystroke, ParentElement, RenderOnce,
-    SharedString, Styled, StyledText, Window, div,
+    AnyElement, App, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
+    ParentElement, RenderOnce, SharedString, Styled, StyledText, Window, div,
 };
 use regex::RegexBuilder;
 use smallvec::SmallVec;
@@ -60,6 +60,7 @@ fn cap(label: String, cx: &App) -> impl IntoElement + use<> {
 #[derive(IntoElement)]
 pub struct Kbd {
     source: SharedString,
+    literal: bool,
 }
 
 impl Kbd {
@@ -67,18 +68,35 @@ impl Kbd {
     pub fn new(source: &str) -> Self {
         Self {
             source: SharedString::from(source.to_string()),
+            literal: false,
+        }
+    }
+
+    /// A caller-provided key label that is not GPUI keystroke syntax.
+    pub fn literal(source: impl Into<SharedString>) -> Self {
+        Self {
+            source: source.into(),
+            literal: true,
         }
     }
 }
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.literal {
+            return div()
+                .flex()
+                .gap_0p5()
+                .child(cap(self.source.to_string(), cx))
+                .into_any_element();
+        }
         let platform = cx.theme().platform;
         let labels = keystroke_labels(&keystroke(&self.source, platform), platform);
         div()
             .flex()
             .gap_0p5()
             .children(labels.into_iter().map(|label| cap(label, cx)))
+            .into_any_element()
     }
 }
 
@@ -86,18 +104,36 @@ impl RenderOnce for Kbd {
 #[derive(IntoElement)]
 pub struct KbdCombo {
     source: SharedString,
+    literal: bool,
 }
 
 impl KbdCombo {
     pub fn new(source: &str) -> Self {
         Self {
             source: SharedString::from(source.to_string()),
+            literal: false,
+        }
+    }
+
+    /// A caller-provided shortcut label that must not be parsed as a keystroke.
+    pub fn literal(source: impl Into<SharedString>) -> Self {
+        Self {
+            source: source.into(),
+            literal: true,
         }
     }
 }
 
 impl RenderOnce for KbdCombo {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.literal {
+            return div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(cap(self.source.to_string(), cx))
+                .into_any_element();
+        }
         let platform = cx.theme().platform;
         let strokes: Vec<Keystroke> = self
             .source
@@ -107,7 +143,9 @@ impl RenderOnce for KbdCombo {
         let subtle = cx.theme().colors.fg_subtle;
         let spelled = platform != Platform::Mac;
         div()
+            .debug_selector(|| "kbd-combo".into())
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .children(strokes.iter().map(|stroke| {
@@ -123,6 +161,7 @@ impl RenderOnce for KbdCombo {
                     }),
                 )
             }))
+            .into_any_element()
     }
 }
 

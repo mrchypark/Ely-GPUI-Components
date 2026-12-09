@@ -55,7 +55,7 @@ fn stamp(candle: &Candle, interval: i64, zone: &TimeZone, full: bool) -> String 
 /// Price alerts with their words, and the last price with whether it rose.
 pub(crate) type Marks<'a> = (&'a [(f64, SharedString)], Option<(f64, bool)>);
 
-/// Every word a market chart shows: price and time ticks, the readout of the candle under the pointer or the last, each study's readout, and the pills at the price scale for the last price, alerts and the crosshair.
+/// Every word a market chart shows: a flow header for the candle readout, then price and time ticks, study readouts, and price-scale pills.
 pub(crate) fn labels(
     axes: &Axes,
     (shown, candles): (&[Candle], &[Candle]),
@@ -64,7 +64,7 @@ pub(crate) fn labels(
     (rise, fall): (Hsla, Hsla),
     window: &Window,
     cx: &App,
-) -> Vec<Div> {
+) -> (Option<Div>, Vec<Div>) {
     let theme = cx.theme();
     let (colors, sizes, rem) = (&theme.colors, theme.chart(), window.rem_size());
     let small = theme.text_size(TextSize::Xs);
@@ -91,6 +91,7 @@ pub(crate) fn labels(
             .child(label)
     };
     let mut out: Vec<Div> = Vec::new();
+    let mut header = None;
     for (ix, (_, scale, ticks)) in axes.panes.iter().enumerate() {
         let digits = if ix == 0 {
             digits
@@ -147,11 +148,11 @@ pub(crate) fn labels(
         let ink = if change >= 0.0 { rise } else { fall };
         let number = |value: f64| format::number(value, digits, format::Separators::EN);
         let mut readout = div()
-            .absolute()
-            .left(Pixels::from(main.x))
-            .top(Pixels::from(main.y))
+            .debug_selector(|| "chart-readout".into())
             .flex()
             .flex_wrap()
+            .w_full()
+            .min_w_0()
             .items_center()
             .gap_x_3()
             .gap_y_0p5()
@@ -159,6 +160,8 @@ pub(crate) fn labels(
         if let Some(title) = &axes.title {
             readout = readout.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_size(theme.text_size(TextSize::Sm))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.fg)
@@ -202,7 +205,7 @@ pub(crate) fn labels(
                     .debug_selector(|| "chart-compared".into()),
             );
         }
-        out.push(readout);
+        header = Some(readout);
         for ((pane, _, _), drawn) in axes.panes.iter().skip(1).zip(studies) {
             let values = drawn
                 .lines
@@ -276,26 +279,35 @@ pub(crate) fn labels(
                 .children(levels),
         );
     }
-    let pill = |y: f32, words: String, (fill, ink): (Hsla, Hsla)| {
-        let body = tabular(div())
-            .px_1p5()
-            .py_0p5()
-            .rounded(theme.radius(Radius::Sm))
-            .bg(fill)
-            .text_size(small)
-            .text_color(ink)
-            .whitespace_nowrap()
-            .child(words);
-        div()
-            .absolute()
-            .left(Pixels::from(edge))
-            .top(Pixels::from(y))
-            .h_0()
-            .flex()
-            .items_center()
-            .pl_1()
-            .child(body)
-    };
+    let pill =
+        |y: f32, words: String, (fill, ink): (Hsla, Hsla), selector: Option<&'static str>| {
+            let half_tall = tall;
+            let lower = main.y + half_tall;
+            let upper = (main.y + main.h - half_tall).max(lower);
+            let y = y.clamp(lower, upper);
+            let body = tabular(div())
+                .px_1p5()
+                .py_0p5()
+                .rounded(theme.radius(Radius::Sm))
+                .bg(fill)
+                .text_size(small)
+                .text_color(ink)
+                .whitespace_nowrap()
+                .child(words);
+            let body = match selector {
+                Some(selector) => body.debug_selector(move || selector.into()),
+                None => body,
+            };
+            div()
+                .absolute()
+                .left(Pixels::from(edge))
+                .top(Pixels::from(y))
+                .h_0()
+                .flex()
+                .items_center()
+                .pl_1()
+                .child(body)
+        };
     let number = |value: f64| format::number(value, digits, format::Separators::EN);
     let shown = |value: f64| (price.domain.0..=price.domain.1).contains(&value);
     for (value, label) in alerts.iter().filter(|(value, _)| shown(*value)) {
@@ -303,6 +315,7 @@ pub(crate) fn labels(
             price.at(*value),
             format!("{label} {}", number(*value)),
             (colors.warning_subtle, colors.fg),
+            None,
         ));
     }
     if let Some((value, rose)) = last.filter(|(value, _)| shown(*value)) {
@@ -310,6 +323,7 @@ pub(crate) fn labels(
             price.at(value),
             number(value),
             (if rose { rise } else { fall }, colors.bg),
+            Some("chart-last-price"),
         ));
     }
     if let Some((pane, y)) = axes.row {
@@ -323,6 +337,7 @@ pub(crate) fn labels(
             y,
             format::number(scale.value(y), digits, format::Separators::EN),
             (colors.fg, colors.bg),
+            None,
         ));
     }
     if let Some(ix) = axes.hover.filter(|ix| (*ix as usize) < candles.len()) {
@@ -348,7 +363,7 @@ pub(crate) fn labels(
                 .child(label),
         );
     }
-    out
+    (header, out)
 }
 
 #[cfg(test)]

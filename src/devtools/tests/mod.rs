@@ -7,6 +7,8 @@ use super::{Connection, ConnectionForm, ConnectionManager, Engine, Field, TableS
 use crate::{editor::CodeEditor, forms, primitives::FocusNext, theme::Theme};
 
 mod api;
+mod connection_manager_disabled_behavior;
+mod container_list_disabled_behavior;
 mod formats;
 mod tools;
 

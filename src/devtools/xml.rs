@@ -269,6 +269,7 @@ struct Copied(Option<SharedString>);
 pub struct XmlViewer {
     id: ElementId,
     text: SharedString,
+    disabled: bool,
 }
 
 impl XmlViewer {
@@ -276,7 +277,13 @@ impl XmlViewer {
         Self {
             id: id.into(),
             text: text.into(),
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -294,25 +301,25 @@ impl RenderOnce for XmlViewer {
                 let mut open = vec![SharedString::from(path.clone())];
                 let rows = nodes(&root, &path, &mut open);
                 let copy = copied.clone();
+                let mut tree = Tree::new(
+                    (self.id, "tree"),
+                    [TreeNode::new(path.clone(), format!("<{}>", root.name)).children(rows)],
+                )
+                .open(open)
+                .disabled(self.disabled);
+                if !self.disabled {
+                    tree = tree.on_activate(move |path, _, cx| {
+                        log::info!("xml viewer: copied {path}");
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
+                        copy.update(cx, |copied, cx| {
+                            copied.0 = Some(path.clone());
+                            cx.notify();
+                        });
+                    });
+                }
                 div()
                     .h(theme.list_max_height())
-                    .child(
-                        Tree::new(
-                            (self.id, "tree"),
-                            [TreeNode::new(path.clone(), format!("<{}>", root.name))
-                                .children(rows)],
-                        )
-                        .open(open)
-                        .on_activate(move |path, _, cx| {
-                            log::info!("xml viewer: copied {path}");
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
-                            copy.update(cx, |copied, cx| {
-                                copied.0 = Some(path.clone());
-                                cx.notify();
-                            });
-                        })
-                        .size_full(),
-                    )
+                    .child(tree.size_full())
                     .into_any_element()
             }
         };

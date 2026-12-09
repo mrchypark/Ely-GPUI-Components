@@ -101,6 +101,7 @@ pub struct Quiz {
     id: ElementId,
     questions: Vec<QuizQuestion>,
     on_score: Option<OnScore>,
+    disabled: bool,
 }
 
 impl Quiz {
@@ -112,7 +113,13 @@ impl Quiz {
             id: id.into(),
             questions: questions.into_iter().collect(),
             on_score: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Runs with the right answers and the question count when the score shows.
@@ -139,7 +146,7 @@ impl RenderOnce for Quiz {
             );
             sitting.update(cx, |sitting, _| *sitting = Sitting::default());
         }
-        let action = tab_stop((id.clone(), "action").into(), true, window, cx);
+        let action = tab_stop((id.clone(), "action").into(), !self.disabled, window, cx);
         let theme = cx.theme();
         let colors = &theme.colors;
         let (at, pick, checked, right, done, nudged) = {
@@ -174,14 +181,17 @@ impl RenderOnce for Quiz {
                 )))
                 .into_any_element(),
             (false, false) => {
-                let choices = question
-                    .options
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, label)| Choice::new(ix.to_string(), label.clone()));
+                let disabled = self.disabled;
+                let choices = question.options.iter().enumerate().map(|(ix, label)| {
+                    let choice = Choice::new(ix.to_string(), label.clone());
+                    if disabled { choice.disabled() } else { choice }
+                });
                 let chose = sitting.clone();
                 let group = RadioGroup::new((id.clone(), format!("options-{at}")), choices)
                     .on_change(move |value, _, cx| {
+                        if disabled {
+                            return;
+                        }
                         let ix = value.parse().expect("an option's place");
                         chose.update(cx, |sitting, cx| {
                             sitting.pick(ix);
@@ -269,21 +279,25 @@ impl RenderOnce for Quiz {
             })
             .child(body)
             .child(
-                div().debug_selector(|| "quiz-action".into()).flex().child(
+                div().flex().child(
                     Button::new((id.clone(), "action"), label)
+                        .debug_selector(|| "quiz-action".into())
                         .variant(ButtonVariant::Primary)
                         .focus_handle(&action)
-                        .on_click(move |_, window, cx| {
-                            let score = advanced.update(cx, |sitting, cx| {
-                                sitting.advance(right_answer, count);
-                                cx.notify();
-                                sitting.right
-                            });
-                            log::info!("quiz: {label}");
-                            if let (true, Some(on_score)) = (finishing, &on_score) {
-                                on_score(score, count, window, cx);
-                            }
-                            window.focus(&focus, cx);
+                        .disabled(self.disabled)
+                        .when(!self.disabled, |button| {
+                            button.on_click(move |_, window, cx| {
+                                let score = advanced.update(cx, |sitting, cx| {
+                                    sitting.advance(right_answer, count);
+                                    cx.notify();
+                                    sitting.right
+                                });
+                                log::info!("quiz: {label}");
+                                if let (true, Some(on_score)) = (finishing, &on_score) {
+                                    on_score(score, count, window, cx);
+                                }
+                                window.focus(&focus, cx);
+                            })
                         }),
                 ),
             )

@@ -158,9 +158,11 @@ impl RenderOnce for FormLabel {
         let help_label = format!("Help for {}", self.text);
         div()
             .flex()
+            .w_full()
+            .min_w_0()
             .items_center()
             .gap_1()
-            .child(Label::new(self.text))
+            .child(Label::new(self.text).flex_1().min_w_0())
             .when(self.required, |label| {
                 label.child(div().text_color(colors.danger).child("*"))
             })
@@ -280,6 +282,8 @@ impl RenderOnce for FormField {
         };
         div()
             .flex()
+            .w_full()
+            .min_w_0()
             .flex_col()
             .gap_1p5()
             .child(self.label)
@@ -316,12 +320,25 @@ impl ParentElement for InlineForm {
 
 impl RenderOnce for InlineForm {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let action_index = self.children.len().saturating_sub(1);
         div()
             .flex()
             .flex_wrap()
+            .w_full()
             .items_end()
             .gap_3()
-            .children(self.children)
+            .children(self.children.into_iter().enumerate().map(|(index, child)| {
+                div()
+                    .debug_selector(move || format!("inline-form-child-{index}"))
+                    .when(index < action_index, |slot| {
+                        slot.flex_1()
+                            .flex_basis(gpui::rems(13.75))
+                            .min_w_0()
+                            .max_w_full()
+                    })
+                    .when(index == action_index, |slot| slot.flex_none().max_w_full())
+                    .child(child)
+            }))
     }
 }
 

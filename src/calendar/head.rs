@@ -19,6 +19,7 @@ pub(crate) fn head(
     title: String,
     back: &str,
     on: &str,
+    disabled: bool,
     step: Step,
     cx: &App,
 ) -> Div {
@@ -29,6 +30,7 @@ pub(crate) fn head(
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
             .tooltip(tip.to_string())
+            .disabled(disabled)
             .on_click(move |_, window, cx| step(by, window, cx))
     };
     let today = {
@@ -36,6 +38,7 @@ pub(crate) fn head(
         Button::new((id.clone(), "today"), "Today")
             .variant(ButtonVariant::Secondary)
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_click(move |_, window, cx| step(0, window, cx))
     };
     div()

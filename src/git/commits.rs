@@ -9,6 +9,7 @@ use gpui::{
 use super::graph::{GraphRow, Half};
 use crate::{
     data_display::{Avatar, Tag, Tone},
+    forms::A11yDisabled,
     primitives::FocusRing,
     theme::{ActiveTheme, AvatarSize, ControlSize, IconSize, Radius, TextSize},
     typography::Ellipsis,
@@ -34,6 +35,7 @@ pub struct CommitItem {
     commit: Commit,
     selected: bool,
     on_pick: Option<OnPick>,
+    disabled: bool,
 }
 
 impl CommitItem {
@@ -43,6 +45,7 @@ impl CommitItem {
             commit,
             selected: false,
             on_pick: None,
+            disabled: false,
         }
     }
 
@@ -56,6 +59,11 @@ impl CommitItem {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_pick = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -72,15 +80,14 @@ impl RenderOnce for CommitItem {
             true => commit.subject.clone(),
             false => format!("{} ({})", commit.subject, commit.refs.join(", ")).into(),
         };
-        div()
+        let row = div()
             .id(self.id.clone())
             .role(Role::ListItem)
             .aria_label(spoken)
             .aria_selected(self.selected)
-            .tab_index(0)
+            .when(!self.disabled, |row| row.tab_index(0).focus_ring(cx))
             .border_1()
             .border_color(gpui::transparent_black())
-            .focus_ring(cx)
             .flex_1()
             .min_w_0()
             .h(theme.control_height(ControlSize::Lg))
@@ -92,7 +99,7 @@ impl RenderOnce for CommitItem {
             .text_size(theme.text_size(TextSize::Sm))
             .when(self.selected, |row| row.bg(colors.active))
             .when(!self.selected, |row| row.hover(|row| row.bg(colors.hover)))
-            .when_some(pick, |row, pick| {
+            .when_some(pick.filter(|_| !self.disabled), |row, pick| {
                 row.cursor_pointer()
                     .on_click(move |_, window, cx| pick(&picked, window, cx))
             })
@@ -134,7 +141,12 @@ impl RenderOnce for CommitItem {
                             .child(short),
                     )
                     .child(div().text_color(colors.fg_subtle).child(commit.when)),
-            )
+            );
+        if self.disabled {
+            A11yDisabled::new(row).into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 }
 
@@ -149,6 +161,7 @@ pub struct CommitList {
     selected: Option<SharedString>,
     on_pick: Option<OnPick>,
     on_end: Option<OnEnd>,
+    disabled: bool,
 }
 
 impl CommitList {
@@ -160,6 +173,7 @@ impl CommitList {
             selected: None,
             on_pick: None,
             on_end: None,
+            disabled: false,
         }
     }
 
@@ -185,6 +199,11 @@ impl CommitList {
     /// Called when rows near the end draw.
     pub fn on_end(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
         self.on_end = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -268,6 +287,7 @@ impl RenderOnce for CommitList {
             selected,
             on_pick,
             on_end,
+            disabled,
         } = self;
         let count = commits.len();
         uniform_list((id.clone(), "rows"), count, move |range, window, cx| {
@@ -284,9 +304,11 @@ impl RenderOnce for CommitList {
                 .map(|ix| {
                     let commit = commits[ix].clone();
                     let picked = selected.as_ref() == Some(&commit.id);
-                    let item =
-                        CommitItem::new((id.clone(), commit.id.clone()), commit).selected(picked);
+                    let item = CommitItem::new((id.clone(), commit.id.clone()), commit)
+                        .selected(picked)
+                        .disabled(disabled);
                     let item = match &on_pick {
+                        Some(_) if disabled => item,
                         Some(pick) => {
                             let pick = pick.clone();
                             item.on_pick(move |id, window, cx| pick(id, window, cx))

@@ -1,17 +1,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    Animation, AnimationExt, AnyElement, App, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
 use crate::{
     buttons::IconButton,
-    forms::{Choice, Pick, step},
+    forms::{AccessibleElement, Choice, Pick, Semantics, step},
     layout::{measure_width, text_width},
     motion::{self, Axis, Marker, glide, measure_item, measure_origin, slide},
-    primitives::{Icon, IconName, Tooltip, tab_stop},
+    primitives::{Icon, IconName, Tooltip},
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
 };
 
@@ -34,6 +34,7 @@ pub struct Tabs {
     tabs: Vec<Choice>,
     selected: SharedString,
     placement: TabPlacement,
+    strip_debug_selector: Option<SharedString>,
     panel: Option<AnyElement>,
     on_change: Option<OnValue>,
     on_context: Option<OnContext>,
@@ -50,6 +51,7 @@ impl Tabs {
             tabs: tabs.into_iter().collect(),
             selected: selected.into(),
             placement: TabPlacement::default(),
+            strip_debug_selector: None,
             panel: None,
             on_change: None,
             on_context: None,
@@ -58,6 +60,12 @@ impl Tabs {
 
     pub fn placement(mut self, placement: TabPlacement) -> Self {
         self.placement = placement;
+        self
+    }
+
+    /// A caller-owned test selector for the rendered tab strip.
+    pub fn strip_debug_selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.strip_debug_selector = Some(selector.into());
         self
     }
 
@@ -109,9 +117,22 @@ impl RenderOnce for Tabs {
             window,
             cx,
         );
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
-        let focused = focus.is_focused(window);
         let tabs = Rc::new(self.tabs);
+        let handles = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, _| Vec::new());
+        if handles.read(cx).len() != tabs.len() {
+            handles.update(cx, |handles: &mut Vec<FocusHandle>, cx| {
+                handles.resize_with(tabs.len(), || cx.focus_handle());
+            });
+        }
+        let stop = chosen
+            .filter(|ix| !tabs[*ix].disabled)
+            .or_else(|| tabs.iter().position(|tab| !tab.disabled));
+        let handles: Vec<FocusHandle> = handles
+            .read(cx)
+            .iter()
+            .enumerate()
+            .map(|(ix, handle)| handle.clone().tab_stop(stop == Some(ix)))
+            .collect();
         let pick: Pick = {
             let (id, tabs, on_change) = (self.id.clone(), tabs.clone(), self.on_change);
             Rc::new(move |ix, window, cx| {
@@ -163,6 +184,8 @@ impl RenderOnce for Tabs {
             .enumerate()
             .map(|(ix, tab)| {
                 let on = Some(ix) == chosen;
+                let focus = handles[ix].clone();
+                let focused = focus.is_focused(window);
                 let fg = match (tab.disabled, on) {
                     (true, _) => colors.fg_disabled,
                     (false, true) => colors.fg,
@@ -178,6 +201,7 @@ impl RenderOnce for Tabs {
                     .role(Role::Tab)
                     .aria_selected(on)
                     .aria_label(tab.label.clone())
+                    .track_focus(&focus)
                     .relative()
                     .flex()
                     .items_center()
@@ -267,14 +291,27 @@ impl RenderOnce for Tabs {
                         item.child(div().text_color(colors.fg_subtle).child(note))
                     })
                     .child(measure_item(state.clone(), ix, axis))
+                    .map(|body| AccessibleElement {
+                        body,
+                        semantics: Semantics {
+                            disabled: tab.disabled,
+                            ..Default::default()
+                        },
+                    })
             })
             .collect::<Vec<_>>();
-        let (keys, key_pick) = (tabs.clone(), pick.clone());
+        let (keys, key_pick, key_handles) = (tabs.clone(), pick.clone(), handles.clone());
+        let strip_selector = self.strip_debug_selector.clone();
+        let strip_id = self.id.clone();
         let strip = div()
             .id((self.id.clone(), "strip"))
-            .debug_selector(|| format!("tabs-{}-strip", self.id))
+            .debug_selector(move || {
+                strip_selector
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| format!("tabs-{strip_id}-strip"))
+            })
             .role(Role::TabList)
-            .track_focus(&focus)
             .relative()
             .flex()
             .when(axis == Axis::Vertical, |strip| strip.flex_col())
@@ -312,6 +349,7 @@ impl RenderOnce for Tabs {
                 };
                 cx.stop_propagation();
                 if Some(to) != chosen && !keys[to].disabled {
+                    window.focus(&key_handles[to], cx);
                     key_pick(to, window, cx);
                 }
             })
@@ -320,7 +358,7 @@ impl RenderOnce for Tabs {
             .children(indicator)
             .children(items);
         let panel = self.panel.map(|panel| {
-            div().flex_1().min_w_0().child(panel).with_animation(
+            div().min_w_0().child(panel).with_animation(
                 ("tab-panel", turn),
                 Animation::new(motion::duration(motion::BASE, cx))
                     .with_easing(motion::ease_out_cubic),
@@ -335,7 +373,9 @@ impl RenderOnce for Tabs {
         match placement {
             TabPlacement::Top => frame.flex_col().child(strip).children(panel),
             TabPlacement::Bottom => frame.flex_col().children(panel).child(strip),
-            TabPlacement::Left => frame.child(strip).children(panel),
+            TabPlacement::Left => frame
+                .child(strip)
+                .children(panel.map(|panel| div().flex_1().min_w_0().child(panel))),
         }
     }
 }

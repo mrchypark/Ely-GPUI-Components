@@ -1,10 +1,12 @@
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, App, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    Animation, AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::{
     buttons::IconButton,
+    forms::A11yDisabled,
     motion,
     primitives::{FocusRing, IconName, tab_stop},
     theme::{ActiveTheme, Radius, TextSize},
@@ -35,6 +37,7 @@ impl Deck {
 pub struct Flashcards {
     id: ElementId,
     cards: Vec<(SharedString, SharedString)>,
+    disabled: bool,
 }
 
 impl Flashcards {
@@ -48,13 +51,21 @@ impl Flashcards {
                 .into_iter()
                 .map(|(front, back)| (front.into(), back.into()))
                 .collect(),
+            disabled: false,
         }
+    }
+
+    /// Shows the current card but blocks flipping and deck navigation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for Flashcards {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let count = self.cards.len();
         assert!(count > 0, "flashcards {id:?} has no cards");
         let deck = window.use_keyed_state((id.clone(), "deck"), cx, |_, _| Deck::default());
@@ -65,7 +76,10 @@ impl RenderOnce for Flashcards {
             );
             deck.update(cx, |deck, _| *deck = Deck::default());
         }
-        let card = tab_stop((id.clone(), "card").into(), true, window, cx);
+        let card = tab_stop((id.clone(), "card").into(), !disabled, window, cx);
+        if disabled && card.is_focused(window) {
+            window.blur(cx);
+        }
         let (at, back) = (deck.read(cx).at, deck.read(cx).back);
         let (front_words, back_words) = self.cards[at].clone();
         let turn = motion::changes((id.clone(), "face"), (at, back), window, cx);
@@ -116,21 +130,20 @@ impl RenderOnce for Flashcards {
             }
         };
         let turned = deck.clone();
-        div()
+        let face: AnyElement = div()
+            .id((id.clone(), "card-face"))
+            .debug_selector(|| "flashcard-face".into())
+            .role(Role::Button)
+            .aria_label("Flip card")
             .flex()
             .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .id((id.clone(), "card-face"))
-                    .track_focus(&card)
-                    .flex()
-                    .flex_col()
-                    .min_h(theme.misc().card)
-                    .rounded(theme.radius(Radius::Lg))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.surface)
+            .min_h(theme.misc().card)
+            .rounded(theme.radius(Radius::Lg))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.surface)
+            .when(!disabled, |face| {
+                face.track_focus(&card)
                     .focus_ring(cx)
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
@@ -143,31 +156,43 @@ impl RenderOnce for Flashcards {
                             cx.notify();
                         })
                     })
-                    .child(face),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        IconButton::new((id.clone(), "previous"), IconName::ChevronLeft)
-                            .tooltip("Previous card")
-                            .on_click(go(-1)),
-                    )
-                    .child(
-                        tabular(div())
-                            .text_size(theme.text_size(TextSize::Sm))
-                            .text_color(colors.fg_muted)
-                            .child(format!("{} of {count}", at + 1)),
-                    )
-                    .child(
-                        IconButton::new((id, "next"), IconName::ChevronRight)
-                            .tooltip("Next card")
-                            .on_click(go(1)),
-                    ),
-            )
+            })
+            .when(disabled, |face| face.opacity(0.45).cursor_not_allowed())
+            .child(face)
+            .map(|face| {
+                if disabled {
+                    A11yDisabled::new(face).into_any_element()
+                } else {
+                    face.into_any_element()
+                }
+            });
+        div().flex().flex_col().gap_3().child(face).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    IconButton::new((id.clone(), "previous"), IconName::ChevronLeft)
+                        .debug_selector(|| "flashcard-previous".into())
+                        .tooltip("Previous card")
+                        .disabled(disabled)
+                        .on_click(go(-1)),
+                )
+                .child(
+                    tabular(div())
+                        .text_size(theme.text_size(TextSize::Sm))
+                        .text_color(colors.fg_muted)
+                        .child(format!("{} of {count}", at + 1)),
+                )
+                .child(
+                    IconButton::new((id, "next"), IconName::ChevronRight)
+                        .debug_selector(|| "flashcard-next".into())
+                        .tooltip("Next card")
+                        .disabled(disabled)
+                        .on_click(go(1)),
+                ),
+        )
     }
 }
 

@@ -213,6 +213,7 @@ pub struct FileMessage {
     id: ElementId,
     name: SharedString,
     bytes: u64,
+    disabled: bool,
     on_download: Option<Run>,
 }
 
@@ -222,12 +223,19 @@ impl FileMessage {
             id: id.into(),
             name: name.into(),
             bytes,
+            disabled: false,
             on_download: None,
         }
     }
 
     pub fn on_download(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_download = Some(Rc::new(handler));
+        self
+    }
+
+    /// Keeps the file and its download affordance visible without allowing download.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -284,6 +292,7 @@ impl RenderOnce for FileMessage {
                 IconButton::new((self.id.clone(), "download"), IconName::Download)
                     .variant(ButtonVariant::Ghost)
                     .tooltip("Download")
+                    .disabled(self.disabled)
                     .on_click(move |_, window, cx| download(window, cx))
             }))
     }

@@ -6,11 +6,16 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, SharedString, StrikethroughStyle, Style, TextAlign, TextRun,
     UnderlineStyle, Window, WrappedLine, fill, point, relative, size,
 };
+#[cfg(target_os = "ios")]
+use gpui::{Hitbox, HitboxBehavior, TouchDragEvent};
+#[cfg(target_os = "ios")]
+use std::time::Duration;
 
 use super::{Highlight, Layout, TextInput};
 use crate::{
     primitives::{caret_bar, caret_width},
     theme::ActiveTheme,
+    typography::fit_end,
 };
 
 pub(crate) struct TextElement {
@@ -29,6 +34,9 @@ pub(crate) struct Prepaint {
     caret: Option<Bounds<Pixels>>,
     selection_color: Hsla,
     caret_color: Hsla,
+    text_align: TextAlign,
+    #[cfg(target_os = "ios")]
+    touch_hitbox: Hitbox,
 }
 
 /// What to show, and whether it is the placeholder.
@@ -133,7 +141,7 @@ fn shown_runs(input: &TextInput, window: &Window, cx: &App) -> (String, bool, Ve
 }
 
 /// Starts of the hard lines in `text`.
-fn line_starts(text: &str) -> Vec<usize> {
+pub(super) fn line_starts(text: &str) -> Vec<usize> {
     std::iter::once(0)
         .chain(text.match_indices('\n').map(|(ix, _)| ix + 1))
         .collect()
@@ -208,14 +216,21 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Prepaint {
         let theme = cx.theme();
+        #[cfg(target_os = "ios")]
+        let touch_hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let (selection_color, caret_color) = (theme.colors.selection, theme.colors.focus);
         let caret_width = caret_width(
             theme.caret_width().to_pixels(window.rem_size()),
             window.scale_factor(),
         );
         let input = self.input.read(cx);
-        let (text, placeholder, runs) = shown_runs(input, window, cx);
+        let (mut text, placeholder, mut runs) = shown_runs(input, window, cx);
+        if placeholder && !input.is_multi_line() {
+            text = fit_end(&text, bounds.size.width, window);
+            runs = vec![plain_run(text.len(), window, theme.colors.fg_subtle)];
+        }
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let text_align = window.text_style().text_align;
         let line_height = window.line_height();
         let wrap = input.rows().map(|_| bounds.size.width);
         let shaped = window
@@ -227,13 +242,14 @@ impl Element for TextElement {
             });
         let lines: Rc<[(usize, WrappedLine)]> =
             line_starts(&text).into_iter().zip(shaped).collect();
-        let focused = input.focus().is_focused(window);
+        let focused = !input.is_disabled() && input.focus().is_focused(window);
         let caret_on = input.caret_on();
         self.input.update(cx, |input, _| {
             input.layout = Some(Layout {
                 lines: lines.clone(),
                 bounds,
                 line_height,
+                text_align,
                 placeholder,
             });
         });
@@ -255,16 +271,26 @@ impl Element for TextElement {
                 input.display_offset(selection.start),
                 input.display_offset(selection.end),
             );
-            selection_rects(&lines, start, end, line_height, bounds.size.width)
-                .into_iter()
-                .map(|rect| Bounds::new(rect.origin + bounds.origin - scroll, rect.size))
-                .collect()
+            selection_rects(
+                &lines,
+                start,
+                end,
+                line_height,
+                bounds.size.width,
+                text_align,
+            )
+            .into_iter()
+            .map(|rect| Bounds::new(rect.origin + bounds.origin - scroll, rect.size))
+            .collect()
         };
         let caret = caret_at
             .filter(|_| focused && caret_on && selection.is_empty())
             .map(|at| {
                 let at = bounds.origin + at - scroll;
-                caret_bar(at, caret_width, line_height, window.scale_factor())
+                clamp_caret_to_bounds(
+                    caret_bar(at, caret_width, line_height, window.scale_factor()),
+                    bounds,
+                )
             });
         self.input.update(cx, |input, _| input.scroll = scroll);
         Prepaint {
@@ -273,6 +299,9 @@ impl Element for TextElement {
             caret,
             selection_color,
             caret_color,
+            text_align,
+            #[cfg(target_os = "ios")]
+            touch_hitbox,
         }
     }
 
@@ -302,8 +331,14 @@ impl Element for TextElement {
                 top += line.size(line_height).height;
             }
             for ((_, line), origin) in prepaint.lines.iter().zip(&origins) {
-                let washed =
-                    line.paint_background(*origin, line_height, TextAlign::Left, None, window, cx);
+                let washed = line.paint_background(
+                    *origin,
+                    line_height,
+                    prepaint.text_align,
+                    Some(bounds),
+                    window,
+                    cx,
+                );
                 if let Err(error) = washed {
                     log::error!("text input: wash paint failed: {error:#}");
                 }
@@ -312,7 +347,14 @@ impl Element for TextElement {
                 window.paint_quad(fill(rect, prepaint.selection_color));
             }
             for ((_, line), origin) in prepaint.lines.iter().zip(&origins) {
-                let painted = line.paint(*origin, line_height, TextAlign::Left, None, window, cx);
+                let painted = line.paint(
+                    *origin,
+                    line_height,
+                    prepaint.text_align,
+                    Some(bounds),
+                    window,
+                    cx,
+                );
                 if let Err(error) = painted {
                     log::error!("text input: paint failed: {error:#}");
                 }
@@ -332,153 +374,67 @@ impl Element for TextElement {
                 }
             });
         }
+        #[cfg(target_os = "ios")]
+        {
+            let input = self.input.clone();
+            let hitbox = prepaint.touch_hitbox.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match event.phase {
+                    TouchPhase::Started => {
+                        if !hitbox.is_hovered_at(event.start_position, window) {
+                            return;
+                        }
+                        let claimed = input.update(cx, |input, cx| {
+                            if input.disabled
+                                || !input.focus().is_focused(window)
+                                || event.held_for < Duration::from_millis(500)
+                            {
+                                return false;
+                            }
+                            let start = input.offset_for_point(event.start_position);
+                            let end = input.offset_for_point(event.position);
+                            input.select_touch_range(event.start_position, start, end, window, cx);
+                            true
+                        });
+                        if claimed {
+                            window.prevent_default();
+                        }
+                    }
+                    TouchPhase::Moved => {
+                        input.update(cx, |input, cx| {
+                            if !input.owns_touch_selection(event.start_position) {
+                                return;
+                            }
+                            if input.disabled || !input.focus().is_focused(window) {
+                                input.finish_touch_selection();
+                                return;
+                            }
+                            let end = input.offset_for_point(event.position);
+                            input.select_to(end, cx);
+                            let focus = input.focus().clone();
+                            cx.defer_in(window, move |_, window, _| {
+                                window.notify_text_selection_changed(&focus);
+                            });
+                        });
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        input.update(cx, |input, _| {
+                            if input.owns_touch_selection(event.start_position) {
+                                input.finish_touch_selection();
+                            }
+                        });
+                    }
+                }
+            });
+        }
     }
 }
 
 /// Scroll that keeps the caret inside the box, clamped to the text.
-fn keep_in_view(
-    input: &TextInput,
-    lines: &[(usize, WrappedLine)],
-    caret: Point<Pixels>,
-    caret_width: Pixels,
-    bounds: Bounds<Pixels>,
-    line_height: Pixels,
-) -> Point<Pixels> {
-    let mut scroll = input.scroll;
-    if input.is_multi_line() {
-        let content = lines.iter().fold(Pixels::ZERO, |sum, (_, line)| {
-            sum + line.size(line_height).height
-        });
-        let view = bounds.size.height;
-        if caret.y < scroll.y {
-            scroll.y = caret.y;
-        } else if caret.y + line_height > scroll.y + view {
-            scroll.y = caret.y + line_height - view;
-        }
-        scroll.y = scroll
-            .y
-            .clamp(Pixels::ZERO, (content - view).max(Pixels::ZERO));
-        scroll.x = Pixels::ZERO;
-    } else {
-        let content = lines.first().map_or(Pixels::ZERO, |(_, line)| line.width()) + caret_width;
-        let view = bounds.size.width;
-        if caret.x < scroll.x {
-            scroll.x = caret.x;
-        } else if caret.x + caret_width > scroll.x + view {
-            scroll.x = caret.x + caret_width - view;
-        }
-        scroll.x = scroll
-            .x
-            .clamp(Pixels::ZERO, (content - view).max(Pixels::ZERO));
-        scroll.y = Pixels::ZERO;
-    }
-    scroll
-}
-
-/// Boxes covering display offsets `start..end`, relative to the text origin.
-pub(super) fn selection_rects(
-    lines: &[(usize, WrappedLine)],
-    start: usize,
-    end: usize,
-    line_height: Pixels,
-    width: Pixels,
-) -> Vec<Bounds<Pixels>> {
-    let mut rects = Vec::new();
-    let mut top = Pixels::ZERO;
-    for (line_start, line) in lines {
-        let line_end = line_start + line.len();
-        let (from, to) = (start.max(*line_start), end.min(line_end));
-        if from <= to && start <= line_end && end >= *line_start {
-            let at = |ix: usize| {
-                line.position_for_index(ix - line_start, line_height)
-                    .unwrap_or_default()
-            };
-            let (a, b) = (at(from), at(to));
-            let edge = if end > line_end { width } else { b.x };
-            if a.y == b.y {
-                rects.push(Bounds::from_corners(
-                    point(a.x, top + a.y),
-                    point(edge.max(a.x), top + a.y + line_height),
-                ));
-            } else {
-                rects.push(Bounds::from_corners(
-                    point(a.x, top + a.y),
-                    point(width, top + a.y + line_height),
-                ));
-                let mut y = a.y + line_height;
-                while y < b.y {
-                    rects.push(Bounds::from_corners(
-                        point(Pixels::ZERO, top + y),
-                        point(width, top + y + line_height),
-                    ));
-                    y += line_height;
-                }
-                rects.push(Bounds::from_corners(
-                    point(Pixels::ZERO, top + b.y),
-                    point(edge, top + b.y + line_height),
-                ));
-            }
-        }
-        top += line.size(line_height).height;
-    }
-    rects
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::{FontWeight, font, hsla, px};
-
-    use super::*;
-
-    #[test]
-    fn a_highlight_sets_weight_slant_and_strike_on_its_runs() {
-        let base = TextRun {
-            len: 3,
-            font: font("Inter"),
-            color: hsla(0., 0., 0., 1.),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let bold = Highlight {
-            weight: Some(FontWeight::SEMIBOLD),
-            ..Highlight::new(hsla(0., 0., 0.5, 1.))
-        };
-        let slanted = Highlight {
-            italic: true,
-            strike: true,
-            ..Highlight::new(hsla(0., 0., 0.2, 1.))
-        };
-        let split = runs(
-            3,
-            base,
-            vec![(0..2, bold, false), (1..3, slanted, false)],
-            px(1.),
-        );
-        let styles: Vec<_> = split
-            .iter()
-            .map(|run| {
-                (
-                    run.len,
-                    run.font.weight,
-                    run.font.style,
-                    run.strikethrough.is_some(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            styles,
-            [
-                (1, FontWeight::SEMIBOLD, FontStyle::Normal, false),
-                (1, FontWeight::SEMIBOLD, FontStyle::Italic, true),
-                (1, FontWeight::NORMAL, FontStyle::Italic, true),
-            ]
-        );
-    }
-
-    #[test]
-    fn line_starts_follow_newlines() {
-        assert_eq!(line_starts("ab\ncd\n"), vec![0, 3, 6]);
-        assert_eq!(line_starts(""), vec![0]);
-    }
-}
+#[path = "element_layout.rs"]
+mod layout;
+use layout::{clamp_caret_to_bounds, keep_in_view};
+pub(in crate::forms::text) use layout::{row_alignment_offset, selection_rects};

@@ -1,13 +1,16 @@
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, div,
 };
 
 use crate::{
     layout::StickyHeader,
     theme::{ActiveTheme, TextSize},
 };
+
+#[cfg(all(test, feature = "test-support"))]
+mod accessibility_tests;
 
 /// Rows under group headers; each header pins to the top while its group scrolls past. Give it a height.
 #[derive(IntoElement)]
@@ -62,20 +65,31 @@ impl RenderOnce for GroupedList {
                     .into_iter()
                     .enumerate()
                     .map(|(ix, (title, rows))| {
+                        let named = !title.is_empty();
+                        let header_id = (id.clone(), format!("group-header-{ix}"));
                         StickyHeader::new(
                             (id.clone(), format!("group-{ix}")),
                             &handle,
                             move |_, cx| {
                                 let theme = cx.theme();
-                                div()
+                                let header = div()
                                     .px_3()
                                     .pt_3()
                                     .pb_1()
                                     .text_size(theme.text_size(TextSize::Xs))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.fg_muted)
-                                    .child(title.clone())
-                                    .into_any_element()
+                                    .text_color(theme.colors.fg_muted);
+                                if named {
+                                    header
+                                        .id(header_id.clone())
+                                        .debug_selector(move || format!("grouped-header-{ix}"))
+                                        .role(Role::Heading)
+                                        .aria_label(title.clone())
+                                        .child(title.clone())
+                                        .into_any_element()
+                                } else {
+                                    header.child(title.clone()).into_any_element()
+                                }
                             },
                         )
                         .children(rows)

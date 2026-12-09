@@ -37,12 +37,14 @@ impl Dock {
                 let panel = &self.panels[ix];
                 let selected = active == Some(ix);
                 let (id, title, icon) = (panel.id.clone(), panel.title.clone(), panel.icon);
+                let selector_id = id.clone();
                 let drag = DraggedPanel {
                     dock: cx.entity_id(),
                     id: id.clone(),
                 };
                 div()
                     .id(SharedString::from(format!("tab-{id}")))
+                    .debug_selector(move || format!("dock-tab-{selector_id}"))
                     .flex()
                     .items_center()
                     .gap_1p5()
@@ -77,6 +79,7 @@ impl Dock {
     fn side(
         &self,
         side: DockSide,
+        compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -88,10 +91,24 @@ impl Dock {
         let pane = div()
             .flex()
             .flex_col()
+            .when(compact, |pane| pane.flex_1().min_h_0().w_full())
             .overflow_hidden()
             .bg(theme.colors.surface)
             .child(self.tabs(side, cx))
-            .child(div().flex_1().min_h_0().child(body));
+            .child(
+                div()
+                    .id(SharedString::from(format!("dock-body-{side:?}")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            );
+        if compact {
+            return Some(
+                pane.debug_selector(move || format!("dock-{side:?}").to_ascii_lowercase())
+                    .into_any_element(),
+            );
+        }
         let axis = match side {
             DockSide::Left | DockSide::Right => Axis::Horizontal,
             DockSide::Top | DockSide::Bottom => Axis::Vertical,
@@ -206,10 +223,10 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let left = self.side(DockSide::Left, window, cx);
-        let right = self.side(DockSide::Right, window, cx);
-        let top = self.side(DockSide::Top, window, cx);
-        let bottom = self.side(DockSide::Bottom, window, cx);
+        let left = self.side(DockSide::Left, self.compact, window, cx);
+        let right = self.side(DockSide::Right, self.compact, window, cx);
+        let top = self.side(DockSide::Top, self.compact, window, cx);
+        let bottom = self.side(DockSide::Bottom, self.compact, window, cx);
         let center = (self.center)(window, cx);
         let floating: Vec<AnyElement> = (0..self.panels.len())
             .filter_map(|ix| match self.spots[ix] {
@@ -222,11 +239,14 @@ impl Render for Dock {
         let rem = window.rem_size();
         let min = cx.theme().pane_min();
         let own = cx.entity_id();
+
         div()
             .id("dock")
+            .debug_selector(|| "dock-root".into())
             .relative()
             .size_full()
             .flex()
+            .when(self.compact, |dock| dock.flex_col())
             .on_drag_move(
                 cx.listener(move |dock, event: &DragMoveEvent<DockResize>, _, cx| {
                     let resize = event.drag(cx);
@@ -268,17 +288,33 @@ impl Render for Dock {
                 cx.listener(|dock, _, _, _| dock.dragging = false),
             )
             .children(left)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .children(top)
-                    .child(div().flex_1().min_h_0().child(center))
-                    .children(bottom),
-            )
-            .children(right)
+            .map(|dock| {
+                if self.compact {
+                    dock.children(top)
+                        .children(right)
+                        .child(
+                            div()
+                                .id("dock-center-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(center),
+                        )
+                        .children(bottom)
+                } else {
+                    dock.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .children(top)
+                            .child(div().flex_1().min_h_0().child(center))
+                            .children(bottom),
+                    )
+                    .children(right)
+                }
+            })
             .children(floating)
             .when(showing_zones, |dock| dock.child(self.zones(cx)))
     }

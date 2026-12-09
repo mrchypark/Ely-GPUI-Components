@@ -13,6 +13,7 @@ struct Explorer {
     selected: Vec<SharedString>,
     checked: Option<Vec<SharedString>>,
     heard: Vec<String>,
+    disabled: bool,
 }
 
 impl Render for Explorer {
@@ -53,6 +54,7 @@ impl Render for Explorer {
             .on_load(move |key, _, cx| load(format!("load {key}"), cx))
             .on_rename(move |key, name, _, cx| rename(format!("rename {key} {name}"), cx))
             .on_move(move |key, target, at, _, cx| moved(format!("move {key} {at:?} {target}"), cx))
+            .disabled(self.disabled)
             .w(px(300.0))
             .h(px(400.0));
         match self.checked.clone() {
@@ -132,6 +134,36 @@ fn keys_walk_open_climb_and_close(cx: &mut TestAppContext) {
         read(&view, cx, |explorer| explorer.selected.join(",")),
         "docs",
         "ui closed again"
+    );
+}
+
+#[gpui::test]
+fn a_disabled_tree_keeps_its_rows_visible_but_rejects_pointer_and_keyboard_changes(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = explorer(false, cx);
+    view.update(cx, |explorer, cx| {
+        explorer.disabled = true;
+        cx.notify();
+    });
+    settle(cx);
+    let chevron = cx
+        .debug_bounds("tree-chevron-src")
+        .expect("disabled tree chevron");
+    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.simulate_keystrokes("right down enter space");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("tree-row-lib").is_some(),
+        "disabled tree keeps open rows readable"
+    );
+    assert!(
+        read(&view, cx, |explorer| explorer.selected.is_empty()),
+        "disabled tree rejects pointer and keyboard selection"
+    );
+    assert!(
+        read(&view, cx, |explorer| explorer.heard.is_empty()),
+        "disabled tree does not activate local actions"
     );
 }
 

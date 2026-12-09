@@ -28,6 +28,8 @@ pub struct WeekPicker {
     value: Option<(i16, i8)>,
     today: Option<Date>,
     on_change: Option<OnWeek>,
+    disabled: bool,
+    bounds: (Option<Date>, Option<Date>),
 }
 
 impl WeekPicker {
@@ -37,7 +39,19 @@ impl WeekPicker {
             value,
             today: None,
             on_change: None,
+            disabled: false,
+            bounds: (None, None),
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn range(mut self, min: Option<Date>, max: Option<Date>) -> Self {
+        self.bounds = (min, max);
+        self
     }
 
     /// The date treated as now. Defaults to the system's date.
@@ -59,6 +73,7 @@ impl RenderOnce for WeekPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (id, value, fixed, on_change) =
             (self.id.clone(), self.value, self.today, self.on_change);
+        let limits = (self.bounds.0, self.bounds.1, fixed);
         let state = dropdown(&id, window, cx);
         picker_field(
             self.id,
@@ -67,10 +82,10 @@ impl RenderOnce for WeekPicker {
                 shown: value.map(|(year, week)| format!("Week {week}, {year}").into()),
                 placeholder: "Pick a week".into(),
                 size: ControlSize::default(),
-                disabled: false,
+                disabled: self.disabled,
             },
             move |close, anchor, window, cx| {
-                let mut calendar = popped(&id, &state, (None, None, fixed), cx).week();
+                let mut calendar = popped(&id, &state, limits, cx).week();
                 if let Some(value) = value {
                     let monday = monday_of(value);
                     calendar = calendar.span(monday, monday.saturating_add(6.days()));

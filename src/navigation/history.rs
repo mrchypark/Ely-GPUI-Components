@@ -18,6 +18,7 @@ pub struct BackForwardNavigation {
     id: ElementId,
     places: Vec<Choice>,
     current: usize,
+    disabled: bool,
     on_go: Option<OnGo>,
 }
 
@@ -34,6 +35,7 @@ impl BackForwardNavigation {
             id: id.into(),
             places,
             current,
+            disabled: false,
             on_go: None,
         }
     }
@@ -43,11 +45,16 @@ impl BackForwardNavigation {
         self.on_go = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for BackForwardNavigation {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (current, last) = (self.current, self.places.len() - 1);
+        let (current, last, disabled) = (self.current, self.places.len() - 1, self.disabled);
         let valid = current <= last;
         if !valid {
             log::error!(
@@ -79,11 +86,14 @@ impl RenderOnce for BackForwardNavigation {
             })
             .collect();
         let (back, ahead, listed) = (go.clone(), go.clone(), go);
+        let list_id = (self.id.clone(), "history").into();
+        let selected = current.to_string().into();
         let list = list_button(
-            &(self.id.clone(), "history").into(),
+            &list_id,
             IconName::History,
             Rc::new(rows),
-            Some(&current.to_string().into()),
+            Some(&selected),
+            disabled,
             move |value, window, cx| {
                 let to = value.parse().expect("history rows carry their index");
                 listed(to, window, cx);
@@ -97,18 +107,20 @@ impl RenderOnce for BackForwardNavigation {
             .gap_0p5()
             .child(
                 IconButton::new((self.id.clone(), "back"), IconName::ArrowLeft)
+                    .debug_selector(|| "history-back".into())
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .tooltip("Back")
-                    .disabled(!valid || current == 0)
+                    .disabled(disabled || !valid || current == 0)
                     .on_click(move |_, window, cx| back(current - 1, window, cx)),
             )
             .child(
                 IconButton::new((self.id, "forward"), IconName::ArrowRight)
+                    .debug_selector(|| "history-forward".into())
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .tooltip("Forward")
-                    .disabled(!valid || current == last)
+                    .disabled(disabled || !valid || current == last)
                     .on_click(move |_, window, cx| ahead(current + 1, window, cx)),
             )
             .child(list)

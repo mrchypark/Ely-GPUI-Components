@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, ParentElement, Render,
-    SharedString, Styled, TestAppContext, VisualTestContext, Window, px, rems, size,
+    SharedString, Styled, TestAppContext, VisualTestContext, Window, div, px, rems, size,
 };
 
 struct Columns {
@@ -22,6 +22,7 @@ struct Columns {
     selects: usize,
     selected: Vec<SharedString>,
     values: [SharedString; 2],
+    inset: f32,
 }
 impl Render for Columns {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -82,7 +83,10 @@ impl Render for Columns {
         if self.virtualized {
             table = table.virtualized().h(px(480.));
         }
-        FocusScope::new(&self.root).root().size_full().child(table)
+        FocusScope::new(&self.root)
+            .root()
+            .size_full()
+            .child(div().pl(px(self.inset)).child(table))
     }
 }
 fn stage(cx: &mut TestAppContext, pinned: bool) -> (Entity<Columns>, &mut VisualTestContext) {
@@ -108,6 +112,7 @@ fn stage(cx: &mut TestAppContext, pinned: bool) -> (Entity<Columns>, &mut Visual
             selects: 0,
             selected: vec![],
             values: ["Z".into(), "A".into()],
+            inset: 0.,
         }
     });
     cx.simulate_resize(size(px(390.), px(640.)));
@@ -330,6 +335,85 @@ fn all_column_buttons_are_48_and_contained_at_phone_widths_in_virtual_table(
         tap("table-column-Reset width", cx);
         let row = cx.debug_bounds("table-cell r1 a").unwrap();
         assert!(row.top() >= px(0.) && row.bottom() <= px(480.));
+    }
+}
+
+#[gpui::test]
+fn touch_column_chooser_reflows_full_buttons_with_phone_content_insets_at_maximum_text(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = stage(cx, false);
+    let selectors = [
+        ("table-columns-toggle", None),
+        ("table-column-Previous", Some("table-column-Previous-label")),
+        ("table-column-Next", Some("table-column-Next-label")),
+        (
+            "table-column-Move left",
+            Some("table-column-Move left-label"),
+        ),
+        (
+            "table-column-Move right",
+            Some("table-column-Move right-label"),
+        ),
+        ("table-column-Narrower", Some("table-column-Narrower-label")),
+        ("table-column-Wider", Some("table-column-Wider-label")),
+        (
+            "table-column-Reset width",
+            Some("table-column-Reset width-label"),
+        ),
+    ];
+    for scale in [1., 53. / 17.] {
+        cx.update(|window, _| window.set_rem_size(px(16. * scale)));
+        for wide in [280., 320., 390., 820.] {
+            cx.simulate_resize(size(px(wide), px(960.)));
+            cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.inset = 37.;
+                    view.width = wide - 74.;
+                    view.virtualized = true;
+                    cx.notify();
+                })
+            });
+            super::settle(cx);
+            if cx.debug_bounds("table-column-Previous").is_none() {
+                tap("table-columns-toggle", cx);
+            }
+            let controls = selectors.map(|(selector, label_selector)| {
+                let bounds = cx.debug_bounds(selector).expect(selector);
+                assert!(
+                    bounds.size.width >= px(48.) && bounds.size.height >= px(48.),
+                    "actual target {selector}: {bounds:?}"
+                );
+                assert!(
+                    bounds.left() >= px(37.) && bounds.right() <= px(wide - 37.),
+                    "outside the phone content inset: {selector}: {bounds:?}"
+                );
+                if let Some(label_selector) = label_selector {
+                    let label = cx
+                        .debug_bounds(label_selector)
+                        .expect("full-width control label");
+                    assert!(
+                        label.left() >= bounds.left()
+                            && label.right() <= bounds.right()
+                            && label.top() >= bounds.top()
+                            && label.bottom() <= bounds.bottom(),
+                        "full label is clipped by {selector}: {label:?}, {bounds:?}"
+                    );
+                }
+                bounds
+            });
+            for (ix, bounds) in controls.iter().enumerate() {
+                for other in controls.iter().skip(ix + 1) {
+                    assert!(
+                        bounds.right() <= other.left()
+                            || other.right() <= bounds.left()
+                            || bounds.bottom() <= other.top()
+                            || other.bottom() <= bounds.top(),
+                        "controls overlap instead of flowing into distinct rows: {bounds:?} {other:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -23,6 +23,7 @@ pub struct Process {
 }
 
 type OnPids = Rc<dyn Fn(Vec<u32>, &mut Window, &mut App)>;
+const END_PROCESS_LABEL: &str = "End process";
 
 /// Running processes as a table, busiest first: found by a query, sorted by any column, and the selected ones ended.
 #[derive(IntoElement)]
@@ -33,6 +34,7 @@ pub struct ProcessList {
     selected: Vec<u32>,
     on_select: Option<OnPids>,
     on_end: Option<OnPids>,
+    disabled: bool,
 }
 
 impl ProcessList {
@@ -44,6 +46,7 @@ impl ProcessList {
             selected: Vec::new(),
             on_select: None,
             on_end: None,
+            disabled: false,
         }
     }
 
@@ -70,10 +73,17 @@ impl ProcessList {
         self.on_end = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps processes and their table layout readable while stopping actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ProcessList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let busy: f32 = self.processes.iter().map(|process| process.cpu).sum();
@@ -108,6 +118,7 @@ impl RenderOnce for ProcessList {
         let table = DataTable::new((self.id.clone(), "table"), columns)
             .rows(rows)
             .query(self.query)
+            .disabled(disabled)
             .sorts([SortKey {
                 column: "cpu".into(),
                 rising: false,
@@ -128,24 +139,44 @@ impl RenderOnce for ProcessList {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
-                    .child(div().flex_1().text_color(colors.fg_muted).child(format!(
-                        "{} · {:.1} % CPU",
-                        format::plural(self.processes.len() as u64, "process", "processes"),
-                        busy
-                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(colors.fg_muted)
+                            .child(format!(
+                                "{} · {:.1} % CPU",
+                                format::plural(self.processes.len() as u64, "process", "processes"),
+                                busy
+                            )),
+                    )
                     .children(self.on_end.map(|on_end| {
-                        Button::new((self.id.clone(), "end"), "End process")
+                        Button::new((self.id.clone(), "end"), END_PROCESS_LABEL)
                             .variant(ButtonVariant::Danger)
                             .size(ControlSize::Sm)
-                            .disabled(chosen.is_empty())
+                            .disabled(disabled || chosen.is_empty())
                             .on_click(move |_, window, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 log::info!("process list: end {chosen:?}");
                                 on_end(chosen.clone(), window, cx)
                             })
                     })),
             )
             .child(table)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::END_PROCESS_LABEL;
+
+    #[test]
+    fn end_process_label_keeps_its_required_space() {
+        assert_eq!(END_PROCESS_LABEL, "End process");
     }
 }

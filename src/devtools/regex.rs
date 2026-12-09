@@ -110,6 +110,7 @@ pub struct RegexTester {
     id: ElementId,
     pattern: SharedString,
     sample: SharedString,
+    disabled: bool,
 }
 
 impl RegexTester {
@@ -123,12 +124,19 @@ impl RegexTester {
             id: id.into(),
             pattern: pattern.into(),
             sample: sample.into(),
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for RegexTester {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let (pattern, sample) = (self.pattern.to_string(), self.sample.to_string());
         let bench = window.use_keyed_state((self.id.clone(), "bench"), cx, move |window, cx| {
             let flags = cx.new(|_| Vec::new());
@@ -174,6 +182,12 @@ impl RenderOnce for RegexTester {
                 bench.flags.clone(),
             )
         };
+        if pattern.read(cx).is_disabled() != disabled {
+            pattern.update(cx, |field, cx| field.set_disabled(disabled, cx));
+        }
+        if sample.read(cx).is_disabled() != disabled {
+            sample.update(cx, |field, cx| field.set_disabled(disabled, cx));
+        }
         let on: Vec<RegexFlag> = flags.read(cx).clone();
         let found = find(pattern.read(cx).text(), &on, sample.read(cx).text());
         let theme = cx.theme();
@@ -266,6 +280,7 @@ impl RenderOnce for RegexTester {
                                 },
                             )
                             .selected(on.iter().map(|flag| flag.letter()))
+                            .disabled(disabled)
                             .on_change(move |letters, _, cx| {
                                 flip.update(cx, |flags, cx| {
                                     *flags = RegexFlag::ALL

@@ -72,6 +72,7 @@ pub struct ProblemsPanel {
     shown: Vec<Severity>,
     on_open: Option<OnOpen>,
     on_shown: Option<OnShown>,
+    disabled: bool,
 }
 
 impl ProblemsPanel {
@@ -82,7 +83,13 @@ impl ProblemsPanel {
             shown: vec![Severity::Danger, Severity::Warning, Severity::Info],
             on_open: None,
             on_shown: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// The severities listed; the rest are counted but hidden.
@@ -129,6 +136,7 @@ impl RenderOnce for ProblemsPanel {
                 self.shown.contains(&severity),
             )
             .size(ControlSize::Sm)
+            .disabled(self.disabled)
             .on_toggle(move |on, window, cx| {
                 let mut next: Vec<Severity> = shown
                     .iter()
@@ -193,10 +201,10 @@ impl RenderOnce for ProblemsPanel {
                         .rounded(theme.radius(Radius::Sm))
                         // A finger needs a row it can land on.
                         .map(|row| theme.touch_target(row))
-                        .cursor_pointer()
+                        .when(!self.disabled, |row| row.cursor_pointer())
                         .hover(|row| row.bg(colors.hover))
                         .text_size(theme.text_size(TextSize::Sm))
-                        .when_some(open, |row, open| {
+                        .when_some(open.filter(|_| !self.disabled), |row, open| {
                             row.on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })

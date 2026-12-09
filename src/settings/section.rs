@@ -21,6 +21,7 @@ pub struct SettingsLayout {
     sections: Vec<(SharedString, SharedString, IconName)>,
     selected: SharedString,
     page: Option<AnyElement>,
+    disabled: bool,
     on_select: OnKey,
 }
 
@@ -45,6 +46,7 @@ impl SettingsLayout {
             sections,
             selected,
             page: None,
+            disabled: false,
             on_select: Rc::new(on_select),
         }
     }
@@ -52,6 +54,12 @@ impl SettingsLayout {
     /// What the open section shows.
     pub fn page(mut self, page: impl IntoElement) -> Self {
         self.page = Some(page.into_any_element());
+        self
+    }
+
+    /// Shows sections without allowing focus or selection.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -67,13 +75,26 @@ impl RenderOnce for SettingsLayout {
                 list.row(
                     key.clone(),
                     ListItem::new((self.id.clone(), format!("section-{key}")), name.clone())
+                        .disabled(self.disabled)
                         .leading(Icon::new(*icon).size(IconSize::Sm).color(muted)),
                 )
             },
         );
         let (picked, opened) = (on_select.clone(), on_select);
-        let list = list
-            .on_change(move |keys, window, cx| {
+        let list: AnyElement = if self.disabled {
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .children(self.sections.iter().map(|(key, name, icon)| {
+                    ListItem::new((self.id.clone(), format!("section-{key}")), name.clone())
+                        .disabled(true)
+                        .selected(*key == self.selected)
+                        .leading(Icon::new(*icon).size(IconSize::Sm).color(muted))
+                }))
+                .into_any_element()
+        } else {
+            list.on_change(move |keys, window, cx| {
                 if let Some(key) = keys.first() {
                     log::info!("settings: open {key}");
                     picked(key, window, cx);
@@ -81,25 +102,17 @@ impl RenderOnce for SettingsLayout {
             })
             .on_activate(move |key, window, cx| {
                 opened(key, window, cx);
-            });
+            })
+            .into_any_element()
+        };
         div()
+            .id(self.id)
             .flex()
-            .flex_wrap()
-            .items_start()
-            .gap_6()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(theme.label_width())
-                    .max_w(theme.label_width() * 1.25)
-                    .child(list),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(theme.label_width())
-                    .children(self.page),
-            )
+            .flex_col()
+            .min_w_0()
+            .gap_3()
+            .child(div().w_full().min_w_0().child(list))
+            .child(div().w_full().min_w_0().children(self.page))
     }
 }
 
@@ -135,9 +148,15 @@ impl RenderOnce for SettingsSection {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_1()
+            .when(theme.touch_mode, |section| {
+                section.gap(theme.touch_spacing() * 0.5)
+            })
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title))
             .children(self.description.map(|text| {
                 div()
@@ -145,7 +164,16 @@ impl RenderOnce for SettingsSection {
                     .text_color(theme.colors.fg_muted)
                     .child(text)
             }))
-            .child(div().flex().flex_col().pt_2().children(self.rows))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .pt_2()
+                    .when(theme.touch_mode, |rows| rows.pt(theme.touch_spacing()))
+                    .children(self.rows),
+            )
     }
 }
 
@@ -155,6 +183,7 @@ pub struct SettingsRow {
     title: SharedString,
     description: Option<SharedString>,
     control: Option<AnyElement>,
+    rtl: bool,
 }
 
 impl SettingsRow {
@@ -163,6 +192,7 @@ impl SettingsRow {
             title: title.into(),
             description: None,
             control: None,
+            rtl: false,
         }
     }
 
@@ -175,6 +205,12 @@ impl SettingsRow {
         self.control = Some(control.into_any_element());
         self
     }
+
+    /// Aligns the stacked label and control to the right.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
 }
 
 impl RenderOnce for SettingsRow {
@@ -182,28 +218,35 @@ impl RenderOnce for SettingsRow {
         let theme = cx.theme();
         // The row names its control for assistive tech.
         let id = SharedString::from(format!("settings-row-{}", self.title));
+        let label_selector = format!("settings-label-{}", self.title);
+        let control_selector = format!("settings-control-{}", self.title);
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .role(Role::Group)
             .aria_label(self.title.clone())
             .when_some(self.description.clone(), |row, text| {
                 row.aria_description(text)
             })
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_x_4()
-            .gap_y_2()
+            .flex_col()
+            .items_stretch()
+            .gap_2()
             .py_3()
+            .when(theme.touch_mode, |row| {
+                row.gap(theme.touch_spacing())
+                    .py(theme.touch_spacing() * 1.5)
+            })
             .border_b_1()
             .border_color(theme.colors.border)
             .child(
                 div()
+                    .debug_selector(move || label_selector)
                     .flex_1()
-                    .min_w(theme.label_width())
+                    .min_w_0()
                     .flex()
                     .flex_col()
+                    .when(self.rtl, |label| label.items_end().text_right())
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Sm))
@@ -211,14 +254,20 @@ impl RenderOnce for SettingsRow {
                     )
                     .children(self.description.map(|text| {
                         div()
+                            .debug_selector(|| "settings-row-description".into())
                             .text_size(theme.text_size(TextSize::Xs))
                             .text_color(theme.colors.fg_muted)
                             .child(text)
                     })),
             )
-            .children(
-                self.control
-                    .map(|control| div().flex_none().min_w_0().max_w_full().child(control)),
-            )
+            .children(self.control.map(|control| {
+                div()
+                    .debug_selector(move || control_selector)
+                    .w_full()
+                    .min_w_0()
+                    .max_w_full()
+                    .when(self.rtl, |control| control.flex().justify_end())
+                    .child(control)
+            }))
     }
 }

@@ -1,10 +1,11 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Div, DragMoveEvent, ElementId, EmptyView, Entity,
-    EntityId, HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Path, PathBuilder, Pixels, Point, RenderOnce, Stateful, StatefulInteractiveElement, Styled,
-    TouchDragEvent, TouchPhase, Window, canvas, div, fill, point, prelude::*, size,
+    EntityId, HitboxBehavior, Hsla, ImageSource, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Path, PathBuilder, Pixels, Point, RenderImage, RenderOnce, Stateful,
+    StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, fill, img,
+    point, prelude::*, size,
 };
 
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
 /// A pen stroke: points from the pad's top left corner.
 pub type Stroke = Vec<Point<Pixels>>;
 
-type OnStrokes = Rc<dyn Fn(&[Stroke], &mut Window, &mut App)>;
+type OnStrokes = Rc<dyn Fn(&[Stroke], gpui::Size<Pixels>, &mut Window, &mut App)>;
 type Lift = Rc<dyn Fn(Stroke, &mut Window, &mut App)>;
 
 struct Pen {
@@ -96,10 +97,16 @@ pub(crate) fn pen(
     let (press, start, moving) = (drawing.clone(), drawing.clone(), drawing.clone());
     let up = Rc::new(finish);
     let leave = up.clone();
-    let (touch_drawing, touch_finish) = (drawing.clone(), up.clone());
+    let (touch_bounds, touch_drawing, touch_finish) =
+        (drawing.clone(), drawing.clone(), up.clone());
     pad.child(
         canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, window, cx| {
+                if touch_bounds.read(cx).bounds != bounds {
+                    touch_bounds.update(cx, |drawing, _| drawing.bounds = bounds);
+                }
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
             move |_, hitbox, window, _| {
                 window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
@@ -141,7 +148,9 @@ pub(crate) fn pen(
             },
         )
         .absolute()
-        .inset_0(),
+        .top_0()
+        .left_0()
+        .size_full(),
     )
     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
         press.update(cx, |drawing, cx| {
@@ -200,7 +209,13 @@ fn paint(
 #[derive(IntoElement)]
 pub struct SignaturePad {
     id: ElementId,
+    label: gpui::SharedString,
     strokes: Vec<Stroke>,
+    value: Option<gpui::SharedString>,
+    restored_ink: Option<Arc<RenderImage>>,
+    occupied: bool,
+    disabled: bool,
+    reset_on: Option<gpui::SharedString>,
     on_change: Option<OnStrokes>,
 }
 
@@ -208,14 +223,55 @@ impl SignaturePad {
     pub fn new(id: impl Into<ElementId>, strokes: impl IntoIterator<Item = Stroke>) -> Self {
         Self {
             id: id.into(),
+            label: "Signature".into(),
             strokes: strokes.into_iter().collect(),
+            value: None,
+            restored_ink: None,
+            occupied: false,
+            disabled: false,
+            reset_on: None,
             on_change: None,
         }
     }
 
+    /// Names the signing canvas for assistive technology.
+    pub fn label(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// Shows the Go control's typed-signature fallback without treating it as ink.
+    pub fn value(mut self, value: impl Into<gpui::SharedString>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    /// Shows previously saved PNG ink beneath new strokes.
+    pub fn restored_ink(mut self, image: Arc<RenderImage>) -> Self {
+        self.restored_ink = Some(image);
+        self
+    }
+
+    /// Keeps Clear available for a typed signature rendered by a host input.
+    pub fn occupied(mut self, occupied: bool) -> Self {
+        self.occupied = occupied;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Restarts local strokes when the host replaces the saved signature.
+    pub fn reset_on(mut self, value: impl Into<gpui::SharedString>) -> Self {
+        self.reset_on = Some(value.into());
+        self
+    }
+
     pub fn on_change(
         mut self,
-        handler: impl Fn(&[Stroke], &mut Window, &mut App) + 'static,
+        handler: impl Fn(&[Stroke], gpui::Size<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -227,16 +283,32 @@ impl RenderOnce for SignaturePad {
         let strokes = use_seeded((self.id.clone(), "strokes"), self.strokes, window, cx);
         let drawing =
             window.use_keyed_state((self.id.clone(), "drawing"), cx, |_, _| Drawing::default());
-        let set: OnStrokes = {
-            let (id, strokes, on_change) = (self.id.clone(), strokes.clone(), self.on_change);
-            Rc::new(move |next, window, cx| {
+        let revision = window.use_keyed_state((self.id.clone(), "source"), cx, |_, _| {
+            self.reset_on.clone()
+        });
+        if *revision.read(cx) != self.reset_on {
+            revision.update(cx, |revision, _| *revision = self.reset_on.clone());
+            strokes.update(cx, |strokes, _| strokes.value.clear());
+            drawing.update(cx, |drawing, _| {
+                drawing.stroke.clear();
+                drawing.touch = None;
+            });
+        }
+        let set = {
+            let (id, strokes, on_change, drawing) = (
+                self.id.clone(),
+                strokes.clone(),
+                self.on_change,
+                drawing.clone(),
+            );
+            Rc::new(move |next: &[Stroke], window: &mut Window, cx: &mut App| {
                 log::info!("signature pad {id:?}: {} strokes", next.len());
                 strokes.update(cx, |strokes, cx| {
                     strokes.value = next.to_vec();
                     cx.notify();
                 });
                 if let Some(on_change) = &on_change {
-                    on_change(next, window, cx);
+                    on_change(next, drawing.read(cx).bounds.size, window, cx);
                 }
             })
         };
@@ -252,13 +324,16 @@ impl RenderOnce for SignaturePad {
         let colors = &theme.colors;
         let (height, width) = theme.signature();
         let width = width.to_pixels(window.rem_size());
-        let empty = strokes.read(cx).value.is_empty();
+        let has_restored_ink = self.restored_ink.is_some();
+        let empty = strokes.read(cx).value.is_empty() && !self.occupied && !has_restored_ink;
         let mut shown = strokes.read(cx).value.clone();
         shown.push(drawing.read(cx).stroke.clone());
         let measure = drawing.clone();
         let color = colors.fg;
         let pad = div()
             .id(self.id.clone())
+            .role(gpui::Role::Image)
+            .aria_label(self.label.clone())
             .relative()
             .w_full()
             .h(height)
@@ -266,7 +341,8 @@ impl RenderOnce for SignaturePad {
             .border_1()
             .border_color(colors.border_strong)
             .bg(colors.surface)
-            .cursor_crosshair()
+            .debug_selector(|| "signature-pad-surface".to_string())
+            .when(!self.disabled, |pad| pad.cursor_crosshair())
             .child(
                 div()
                     .absolute()
@@ -287,32 +363,63 @@ impl RenderOnce for SignaturePad {
                         line.child(i18n::text(cx, "signature.here", &[]))
                     }),
             )
+            .children(self.restored_ink.map(|image| {
+                img(ImageSource::Render(image))
+                    .object_fit(gpui::ObjectFit::Fill)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+            }))
             .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        if measure.read(cx).bounds != bounds {
-                            measure.update(cx, |drawing, _| drawing.bounds = bounds);
-                        }
-                    },
-                    move |bounds, _, window, _| paint(&shown, bounds, width, color, window),
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
+                div()
+                    .debug_selector(|| "signature-pad-canvas".to_string())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                if measure.read(cx).bounds != bounds {
+                                    measure.update(cx, |drawing, _| drawing.bounds = bounds);
+                                }
+                            },
+                            move |bounds, _, window, _| paint(&shown, bounds, width, color, window),
+                        )
+                        .size_full(),
+                    ),
             );
-        let pad = pen(pad, &drawing, lift);
+        let pad = if self.disabled {
+            pad
+        } else {
+            pen(pad, &drawing, lift)
+        };
         div()
             .flex()
             .flex_col()
-            .items_end()
+            .items_start()
             .gap_1()
             .child(pad)
+            .when(!has_restored_ink, |root| {
+                root.when_some(
+                    self.value.filter(|value| !value.is_empty()),
+                    |root, value| {
+                        root.child(
+                            div()
+                                .debug_selector(|| "signature-pad-typed-value".to_string())
+                                .text_size(theme.text_size(TextSize::Sm))
+                                .text_color(colors.fg_subtle)
+                                .child(value),
+                        )
+                    },
+                )
+            })
             .child(
                 Button::new((self.id, "clear"), i18n::text(cx, "signature.clear", &[]))
+                    .debug_selector(|| "signature-pad-clear".to_string())
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
-                    .disabled(empty)
+                    .disabled(self.disabled || empty)
                     .on_click(move |_, window, cx| set(&[], window, cx)),
             )
     }

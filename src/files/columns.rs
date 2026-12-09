@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*,
 };
 
 use super::{FileIcon, OnEntry, explorer::OnPath};
@@ -19,14 +19,17 @@ use crate::{
 struct Walk {
     scroll: ScrollHandle,
     revealed: Option<usize>,
+    viewport_width: Pixels,
 }
 
 /// Each folder along the path as a column, the next folder on the path lit in it and the pick lit in the last. A pick of a folder goes into it; a pick of a file closes the columns past its own and picks it; Enter or a double press opens a file. A new deepest column scrolls into view.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn columns(
     id: ElementId,
     path: Rc<[SharedString]>,
     levels: Vec<Vec<DirEntry>>,
     selected: Option<SharedString>,
+    disabled: bool,
     (go, select, open): (OnPath, OnValue, OnEntry),
     window: &mut Window,
     cx: &mut App,
@@ -51,6 +54,7 @@ pub(super) fn columns(
                         (id.clone(), format!("row-{folder}-{ix}")),
                         entry.name().clone(),
                     )
+                    .wrap_text(true)
                     .leading(FileIcon::entry(entry))
                     .when(entry.is_folder(), |row| {
                         row.trailing(
@@ -59,55 +63,59 @@ pub(super) fn columns(
                                 .color(colors.fg_subtle),
                         )
                     });
-                    list.row(entry.name().clone(), row)
+                    list.row(entry.key().clone(), row)
                 },
             );
             let lit = match depth < last {
-                true => Some(path[depth + 1].clone()).filter(|name| {
-                    entries
-                        .iter()
-                        .any(|entry| entry.is_folder() && entry.name() == name)
-                }),
+                true => entries
+                    .iter()
+                    .find(|entry| entry.is_folder() && entry.name() == &path[depth + 1])
+                    .map(|entry| entry.key().clone()),
                 false => selected.clone(),
             };
             let (go, select, path, picked) =
                 (go.clone(), select.clone(), path.clone(), levels.clone());
             let (open, opened) = (open.clone(), levels.clone());
             div()
+                .debug_selector(move || format!("file-columns-level-{depth}"))
                 .flex_none()
                 .w(sizes.column)
+                .when(theme.touch_mode, |column| {
+                    column.w_full().min_w_0().max_w_full()
+                })
                 .h_full()
                 .p_1()
                 .border_r_1()
                 .border_color(colors.border)
                 .child(
                     rows.selected(lit)
+                        .disabled(disabled)
                         .size_full()
                         .on_change(move |keys, window, cx| {
-                            let Some(name) = keys.first() else {
+                            let Some(key) = keys.first() else {
                                 return;
                             };
                             let entry = picked[depth]
                                 .iter()
-                                .find(|entry| entry.name() == name)
+                                .find(|entry| entry.key() == key)
                                 .expect("a listed entry");
                             if entry.is_folder() {
                                 let inside: Vec<SharedString> = path[..=depth]
                                     .iter()
                                     .cloned()
-                                    .chain([name.clone()])
+                                    .chain([entry.name().clone()])
                                     .collect();
                                 return go(&inside, window, cx);
                             }
                             if depth < last {
                                 go(&path[..=depth], window, cx);
                             }
-                            select(name, window, cx);
+                            select(key, window, cx);
                         })
-                        .on_activate(move |name, window, cx| {
+                        .on_activate(move |key, window, cx| {
                             let entry = opened[depth]
                                 .iter()
-                                .find(|entry| entry.name() == name)
+                                .find(|entry| entry.key() == key)
                                 .expect("a listed entry");
                             if !entry.is_folder() {
                                 open(entry, window, cx);
@@ -116,9 +124,11 @@ pub(super) fn columns(
                 )
         })
         .collect();
+    let measured = walk.clone();
     on_axis(
         div()
             .id(id)
+            .relative()
             .debug_selector(|| "file-columns".into())
             .h(sizes.columns)
             .flex()
@@ -128,6 +138,25 @@ pub(super) fn columns(
             .border_1()
             .border_color(colors.border)
             .children(columns)
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if measured.read(cx).viewport_width != bounds.size.width {
+                            measured.update(cx, |walk, cx| {
+                                walk.viewport_width = bounds.size.width;
+                                walk.revealed = None;
+                                cx.notify();
+                            });
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .when_some(shown, |row, (ix, done)| {
                 row.child(revealer(&scroll, ix, done))
             }),

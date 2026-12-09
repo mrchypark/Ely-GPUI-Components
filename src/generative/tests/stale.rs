@@ -205,7 +205,9 @@ fn no_picture_chosen_offers_no_way_on(cx: &mut TestAppContext) {
     settle(cx);
     tab(2, cx);
     press("enter", cx);
-    assert_eq!(*heard.borrow(), ["vary false"]);
+    tab(2, cx);
+    press("enter", cx);
+    assert_eq!(*heard.borrow(), ["vary false", "upscale"]);
     heard.borrow_mut().clear();
     view.update(cx, |view, cx| {
         view.chosen = 4;

@@ -3,11 +3,12 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::*, relative,
+    prelude::*, relative, rems,
 };
 
 use super::OnIndex;
 use crate::{
+    layout::on_axis,
     theme::{ActiveTheme, Palette, Radius, TextSize},
     typography::{Ellipsis, format, tabular},
 };
@@ -85,7 +86,7 @@ impl NetworkInspector {
 }
 
 impl RenderOnce for NetworkInspector {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let query = self.query.to_lowercase();
@@ -97,17 +98,42 @@ impl RenderOnce for NetworkInspector {
             .max(1.0);
         let columns = |row: Div| row.flex().items_center().gap_3().px_2();
         let widths = [0.5, 0.6, 0.6, 0.6, 2.0].map(|share| theme.label_width() * share);
+        let name_width = theme.label_width();
+        let column_width = widths
+            .iter()
+            .fold(name_width, |total, width| total + *width);
+        let row_gap = rems(0.75);
+        let row_inset = rems(0.5);
+        // Match columns(): six columns, five gaps, and px_2 on each side.
+        let table_width = column_width + row_gap * 5.0 + row_inset * 2.0;
         let head = columns(div())
             .py_1()
             .border_b_1()
             .border_color(colors.border)
             .text_color(colors.fg_subtle)
-            .child(div().flex_1().min_w_0().child("Name"))
+            .child(
+                div()
+                    .debug_selector(|| "network-inspector-header-name".into())
+                    .flex_none()
+                    .w(name_width)
+                    .whitespace_nowrap()
+                    .child("Name"),
+            )
             .children(
                 ["Status", "Type", "Size", "Time", "Waterfall"]
                     .iter()
                     .zip(widths)
-                    .map(|(title, width)| div().flex_none().w(width).child(*title)),
+                    .map(|(title, width)| {
+                        let title = *title;
+                        div()
+                            .debug_selector(move || {
+                                format!("network-inspector-header-{}", title.to_ascii_lowercase())
+                            })
+                            .flex_none()
+                            .w(width)
+                            .whitespace_nowrap()
+                            .child(title)
+                    }),
             );
         let rows: Vec<AnyElement> = self
             .requests
@@ -120,6 +146,7 @@ impl RenderOnce for NetworkInspector {
                 let tint = status_color(request.status, &colors);
                 columns(div())
                     .id((self.id.clone(), format!("request-{ix}")))
+                    .debug_selector(move || format!("network-inspector-row-{ix}"))
                     .py_1()
                     .rounded(theme.radius(Radius::Sm))
                     .cursor_pointer()
@@ -130,7 +157,9 @@ impl RenderOnce for NetworkInspector {
                     })
                     .child(
                         div()
-                            .flex_1()
+                            .debug_selector(move || format!("network-inspector-name-{ix}"))
+                            .flex_none()
+                            .w(name_width)
                             .min_w_0()
                             .text_color(if request.status.is_some_and(|code| code >= 400) {
                                 tint
@@ -205,6 +234,7 @@ impl RenderOnce for NetworkInspector {
                         )
                 };
                 div()
+                    .debug_selector(|| "network-inspector-details".into())
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -247,7 +277,26 @@ impl RenderOnce for NetworkInspector {
             .flex_col()
             .gap_2()
             .text_size(theme.text_size(TextSize::Sm))
-            .child(div().flex().flex_col().child(head).children(rows))
+            .child(
+                on_axis(
+                    div()
+                        .id((self.id.clone(), "scroll"))
+                        .debug_selector(|| "network-inspector-scroll".into())
+                        .w_full()
+                        .min_w_0()
+                        .overflow_x_scroll(),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "network-inspector-table".into())
+                        .w_full()
+                        .min_w(table_width)
+                        .flex()
+                        .flex_col()
+                        .child(head)
+                        .children(rows),
+                ),
+            )
             .children(details)
     }
 }

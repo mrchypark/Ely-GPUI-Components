@@ -25,13 +25,13 @@ fn state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Open> {
 }
 
 /// Toggles the menu under the host; a keyboard press marks its first row.
-fn toggle(state: &Entity<Open>, menu: &Menu, cx: &App) -> Click {
+fn toggle(state: &Entity<Open>, menu: &Menu, spot: Spot, cx: &App) -> Click {
     let (state, menu, open) = (state.clone(), menu.clone(), state.read(cx).is_open());
     Rc::new(move |event, window, cx| {
         if open {
             Open::close(&state, window, cx);
         } else {
-            Open::show(&state, &menu, Spot::Under, event.is_keyboard(), cx);
+            Open::show(&state, &menu, spot, event.is_keyboard(), cx);
         }
     })
 }
@@ -64,7 +64,7 @@ pub(crate) fn menu_under(
     cx: &mut App,
 ) -> Stateful<Div> {
     let state = state(&id, window, cx);
-    let click = toggle(&state, menu, cx);
+    let click = toggle(&state, menu, Spot::Under, cx);
     host(id, trigger(click), menu, &state, None, window, cx)
 }
 
@@ -72,9 +72,11 @@ pub(crate) fn menu_under(
 #[derive(IntoElement)]
 pub struct DropdownMenu {
     close_when_unusable: bool,
+    disabled: bool,
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
+    prefer_above: bool,
     variant: ButtonVariant,
     menu: Menu,
 }
@@ -83,9 +85,11 @@ impl DropdownMenu {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, menu: Menu) -> Self {
         Self {
             close_when_unusable: false,
+            disabled: false,
             id: id.into(),
             label: label.into(),
             icon: None,
+            prefer_above: false,
             variant: ButtonVariant::Secondary,
             menu,
         }
@@ -93,6 +97,17 @@ impl DropdownMenu {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Prefer placing the menu above its trigger when there is room.
+    pub fn prefer_above(mut self, prefer_above: bool) -> Self {
+        self.prefer_above = prefer_above;
         self
     }
 
@@ -118,12 +133,19 @@ impl RenderOnce for DropdownMenu {
                 .is_some_and(|bounds| {
                     bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO
                 });
-        if unavailable && state.read(cx).is_open() {
+        if self.disabled && state.read(cx).is_open() {
+            Open::close_disabled(&state, window, cx);
+        } else if unavailable && state.read(cx).is_open() {
             Open::close(&state, window, cx);
         }
-        let click = toggle(&state, &self.menu, cx);
+        let spot = if self.prefer_above {
+            Spot::Above
+        } else {
+            Spot::Under
+        };
+        let click = toggle(&state, &self.menu, spot, cx);
         let button = Button::new((self.id.clone(), "button"), self.label)
-            .disabled(unavailable)
+            .disabled(self.disabled || unavailable)
             .variant(self.variant)
             .trailing_icon(IconName::ChevronDown)
             .when_some(self.icon, |button, icon| button.icon(icon))
@@ -136,6 +158,7 @@ impl RenderOnce for DropdownMenu {
 #[derive(IntoElement)]
 pub struct OverflowMenu {
     id: ElementId,
+    disabled: bool,
     menu: Menu,
     icon: IconName,
     tooltip: SharedString,
@@ -145,6 +168,7 @@ impl OverflowMenu {
     pub fn new(id: impl Into<ElementId>, menu: Menu) -> Self {
         Self {
             id: id.into(),
+            disabled: false,
             menu,
             icon: IconName::Ellipsis,
             tooltip: "More".into(),
@@ -160,13 +184,22 @@ impl OverflowMenu {
         self.tooltip = tooltip.into();
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for OverflowMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = state(&self.id, window, cx);
-        let click = toggle(&state, &self.menu, cx);
+        if self.disabled && state.read(cx).is_open() {
+            Open::close_disabled(&state, window, cx);
+        }
+        let click = toggle(&state, &self.menu, Spot::Under, cx);
         let button = IconButton::new((self.id.clone(), "button"), self.icon)
+            .disabled(self.disabled)
             .variant(ButtonVariant::Ghost)
             .tooltip(self.tooltip)
             .on_click(move |event, window, cx| click(event, window, cx));
@@ -181,6 +214,7 @@ pub struct SplitButton {
     label: SharedString,
     variant: ButtonVariant,
     menu: Menu,
+    disabled: bool,
     on_click: Option<Click>,
 }
 
@@ -191,12 +225,18 @@ impl SplitButton {
             label: label.into(),
             variant: ButtonVariant::Secondary,
             menu,
+            disabled: false,
             on_click: None,
         }
     }
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -213,11 +253,19 @@ impl SplitButton {
 impl RenderOnce for SplitButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = state(&self.id, window, cx);
-        let click = toggle(&state, &self.menu, cx);
+        if self.disabled && state.read(cx).is_open() {
+            Open::close_disabled(&state, window, cx);
+        }
+        let click = toggle(&state, &self.menu, Spot::Under, cx);
         let (shut, run) = (state.clone(), self.on_click);
+        let disabled = self.disabled;
         let main = Button::new((self.id.clone(), "main"), self.label)
             .variant(self.variant)
+            .disabled(disabled)
             .on_click(move |event, window, cx| {
+                if disabled {
+                    return;
+                }
                 if shut.read(cx).is_open() {
                     Open::close(&shut, window, cx);
                 }
@@ -227,6 +275,7 @@ impl RenderOnce for SplitButton {
             });
         let more = Button::new((self.id.clone(), "more"), "")
             .variant(self.variant)
+            .disabled(self.disabled)
             .icon(IconName::ChevronDown)
             .on_click(move |event, window, cx| click(event, window, cx));
         host(
@@ -246,6 +295,7 @@ impl RenderOnce for SplitButton {
 pub struct ContextMenu {
     id: ElementId,
     menu: Menu,
+    disabled: bool,
     request: Option<Option<(u64, Point<Pixels>)>>,
     children: SmallVec<[AnyElement; 2]>,
     base: Div,
@@ -256,6 +306,7 @@ impl ContextMenu {
         Self {
             id: id.into(),
             menu,
+            disabled: false,
             request: None,
             children: SmallVec::new(),
             base: div(),
@@ -265,6 +316,11 @@ impl ContextMenu {
     /// Opens on the owner's numbered request, not a right click.
     pub fn manual(mut self, request: Option<(u64, Point<Pixels>)>) -> Self {
         self.request = Some(request);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -284,7 +340,12 @@ impl Styled for ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = state(&self.id, window, cx);
-        if let Some(Some((number, at))) = self.request {
+        if self.disabled && state.read(cx).is_open() {
+            Open::close_disabled(&state, window, cx);
+        }
+        if !self.disabled
+            && let Some(Some((number, at))) = self.request
+        {
             let asked = window.use_keyed_state((self.id.clone(), "asked"), cx, |_, _| None);
             if *asked.read(cx) != Some(number) {
                 asked.update(cx, |asked, _| *asked = Some(number));
@@ -293,13 +354,13 @@ impl RenderOnce for ContextMenu {
             }
         }
         let (open, shut, menu) = (state.clone(), state.clone(), self.menu.clone());
-        let touch = cx.theme().touch_mode && self.request.is_none();
+        let touch = !self.disabled && cx.theme().touch_mode && self.request.is_none();
         let touch_open = open.clone();
         let touch_menu = menu.clone();
         self.base
             .id(self.id.clone())
             .relative()
-            .when(self.request.is_none(), |host| {
+            .when(!self.disabled && self.request.is_none(), |host| {
                 host.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     window.prevent_default();
                     log::info!("context menu: at {:?}", event.position);
@@ -340,6 +401,7 @@ pub struct SearchableMenu {
     icon: Option<IconName>,
     placeholder: SharedString,
     menu: Menu,
+    disabled: bool,
 }
 
 impl SearchableMenu {
@@ -350,6 +412,7 @@ impl SearchableMenu {
             icon: None,
             placeholder: "Filter".into(),
             menu,
+            disabled: false,
         }
     }
 
@@ -362,11 +425,19 @@ impl SearchableMenu {
         self.placeholder = text.into();
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for SearchableMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = state(&self.id, window, cx);
+        if self.disabled && state.read(cx).is_open() {
+            Open::close(&state, window, cx);
+        }
         let field = state.read(cx).is_open().then(|| {
             let placeholder = self.placeholder.clone();
             window.use_keyed_state((self.id.clone(), "filter"), cx, move |window, cx| {
@@ -392,11 +463,14 @@ impl RenderOnce for SearchableMenu {
                 Open::restart(&state, &shown, cx);
             }
         }
-        let click = toggle(&state, &shown, cx);
+        let click = toggle(&state, &shown, Spot::Under, cx);
         let button = Button::new((self.id.clone(), "button"), self.label)
             .trailing_icon(IconName::ChevronDown)
             .when_some(self.icon, |button, icon| button.icon(icon))
-            .on_click(move |event, window, cx| click(event, window, cx));
+            .disabled(self.disabled)
+            .when(!self.disabled, |button| {
+                button.on_click(move |event, window, cx| click(event, window, cx))
+            });
         host(self.id, button, &shown, &state, field.as_ref(), window, cx)
     }
 }

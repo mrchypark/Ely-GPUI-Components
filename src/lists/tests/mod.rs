@@ -4,17 +4,19 @@ use std::{
 };
 
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement,
-    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement,
-    Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px,
+    Context, Entity, FocusHandle, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div,
+    point, px, size,
 };
+use serde_json::Value;
 
 use super::{
     DirEntry, DirectoryListing, InfiniteList, ListItem, Outline, SelectableList, SortableList,
     SwipeAction, SwipeableListItem, VirtualList,
 };
 use crate::{
-    primitives::{IconName, Measure},
+    primitives::{FocusScope, IconName, Measure},
     theme::Theme,
 };
 
@@ -175,6 +177,155 @@ fn an_outline_row_keeps_a_finger_sized_target(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn touch_outline_keeps_physical_indentation_and_copy_width_at_max_text_size(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    struct TouchOutline;
+    impl Render for TouchOutline {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Outline::new("touch-outline")
+                .item("overview", "Overview", 1)
+                .item("requirements", "1.1.1 Requirements", 3)
+                .current("requirements")
+                .on_select(|_, _, _| {})
+        }
+    }
+
+    for (width, rem) in [
+        (320., px(16.)),
+        (402., px(16.)),
+        (320., px(16. * 53. / 17.)),
+        (402., px(16. * 53. / 17.)),
+    ] {
+        cx.update(|cx| {
+            Theme::update(cx, |theme| {
+                theme.touch_mode = true;
+                theme.font_scale = 1.0;
+            });
+        });
+        let (_, vcx) = cx.add_window_view(|window, _| {
+            window.set_rem_size(rem);
+            TouchOutline
+        });
+        vcx.simulate_resize(size(px(width), px(844.)));
+        settle(vcx);
+        let level_one = vcx
+            .debug_bounds("outline-title-overview")
+            .expect("level one title");
+        let level_three = vcx
+            .debug_bounds("outline-title-requirements")
+            .expect("level three title");
+        let first_row = vcx
+            .debug_bounds("outline-item-overview")
+            .expect("level one row");
+        let third_row = vcx
+            .debug_bounds("outline-item-requirements")
+            .expect("level three row");
+        assert_eq!(
+            level_three.left() - level_one.left(),
+            px(32.),
+            "level-three indentation stays 16px per level at width {width} and rem {rem:?}"
+        );
+        assert!(
+            level_three.right() <= third_row.right(),
+            "the wrapped level-three copy stays inside its row: {level_three:?} {third_row:?}"
+        );
+        assert!(
+            first_row.bottom() <= third_row.top(),
+            "rows do not overlap: {first_row:?} {third_row:?}"
+        );
+    }
+}
+
+struct OutlineProbe {
+    root: FocusHandle,
+    disabled: bool,
+    selected: Vec<SharedString>,
+}
+
+impl Render for OutlineProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let probe = cx.entity();
+        FocusScope::new(&self.root).root().size_full().child(
+            Outline::new("outline-probe")
+                .item("intro", "Introduction", 1)
+                .current("intro")
+                .disabled(self.disabled)
+                .on_select(move |key, _, cx| {
+                    probe.update(cx, |probe, _| probe.selected.push(key.clone()));
+                }),
+        )
+    }
+}
+
+#[gpui::test]
+fn outline_headings_are_button_controls_for_keyboard_and_accessibility(cx: &mut TestAppContext) {
+    setup(cx);
+    let (probe, cx) = cx.add_window_view(|_, cx| OutlineProbe {
+        root: cx.focus_handle(),
+        disabled: false,
+        selected: Vec::new(),
+    });
+    settle(cx);
+    let tree: Value = serde_json::from_str(&cx.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .expect("outline accessibility tree")
+    }))
+    .expect("valid accessibility JSON");
+    assert!(tree["nodes"].as_object().unwrap().values().any(|node| {
+        node["aria"]["role"] == "Button"
+            && node["aria"]["label"] == "Introduction"
+            && node["aria"]["selected"] == true
+            && node["aria"]["on_action"].as_array().is_some_and(|actions| {
+                actions.iter().any(|action| action == "Click")
+                    && actions.iter().any(|action| action == "Focus")
+            })
+    }));
+    cx.update(|window, cx| window.focus_next(cx));
+    enter(cx);
+    settle(cx);
+    assert_eq!(
+        probe.read_with(cx, |probe, _| probe.selected.clone()),
+        ["intro"],
+        "Enter activates the focused outline heading"
+    );
+}
+
+#[gpui::test]
+fn disabled_outline_headings_are_not_focusable_or_actionable(cx: &mut TestAppContext) {
+    setup(cx);
+    let (probe, cx) = cx.add_window_view(|_, cx| OutlineProbe {
+        root: cx.focus_handle(),
+        disabled: true,
+        selected: Vec::new(),
+    });
+    settle(cx);
+    let bounds = cx
+        .debug_bounds("outline-item-intro")
+        .expect("visible heading");
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    enter(cx);
+    settle(cx);
+    assert!(probe.read_with(cx, |probe, _| probe.selected.is_empty()));
+    let tree: Value = serde_json::from_str(&cx.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .expect("outline accessibility tree")
+    }))
+    .expect("valid accessibility JSON");
+    assert!(tree["nodes"].as_object().unwrap().values().any(|node| {
+        node["aria"]["label"] == "Introduction"
+            && !node["aria"]["on_action"].as_array().is_some_and(|actions| {
+                actions
+                    .iter()
+                    .any(|action| action == "Click" || action == "Focus")
+            })
+    }));
+}
+
+#[gpui::test]
 fn the_cursor_starts_on_the_first_selected_row(cx: &mut TestAppContext) {
     setup(cx);
     let (view, cx) = cx.add_window_view(|_, _| Picks(vec!["c".into()], Vec::new(), None, false));
@@ -237,237 +388,7 @@ impl Render for Swiped {
     }
 }
 
-fn scroll(cx: &mut VisualTestContext, phase: TouchPhase, x: f32, y: f32) {
-    cx.simulate_event(ScrollEvent {
-        position: point(px(160.0), px(20.0)),
-        delta: ScrollDelta::Pixels(point(px(x), px(y))),
-        modifiers: Modifiers::none(),
-        touch_phase: phase,
-        source: Default::default(),
-    });
-    settle(cx);
-}
-
-#[gpui::test]
-fn a_sideways_swipe_opens_the_row_and_an_action_shuts_it(cx: &mut TestAppContext) {
-    setup(cx);
-    let (left, ran) = (
-        Rc::new(Cell::new(Pixels::ZERO)),
-        Rc::new(RefCell::new(Vec::new())),
-    );
-    let (seen, done) = (left.clone(), ran.clone());
-    let (_, cx) = cx.add_window_view(|_, _| Swiped {
-        left: seen,
-        ran: done,
-    });
-    settle(cx);
-    scroll(cx, TouchPhase::Started, 0.0, 0.0);
-    scroll(cx, TouchPhase::Moved, -2.0, -30.0);
-    scroll(cx, TouchPhase::Moved, -100.0, 0.0);
-    scroll(cx, TouchPhase::Ended, 0.0, 0.0);
-    assert_eq!(
-        left.get(),
-        Pixels::ZERO,
-        "a gesture that starts upright is the list's"
-    );
-    scroll(cx, TouchPhase::Started, 0.0, 0.0);
-    scroll(cx, TouchPhase::Moved, -50.0, 4.0);
-    assert_eq!(left.get(), px(-50.0), "the row follows the fingers");
-    scroll(cx, TouchPhase::Moved, -40.0, 0.0);
-    scroll(cx, TouchPhase::Ended, 0.0, 0.0);
-    assert_eq!(left.get(), px(-144.0), "past half its reach, it snaps open");
-    cx.simulate_click(point(px(300.0), px(20.0)), Modifiers::none());
-    settle(cx);
-    assert_eq!(*ran.borrow(), ["delete"]);
-    assert_eq!(left.get(), Pixels::ZERO, "an action shuts the row");
-}
-
-/// Rows in a short scrolling box that count how often they asked for more.
-struct Paging {
-    rows: usize,
-    asked: usize,
-}
-
-impl Render for Paging {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity();
-        div().h(px(400.0)).child(
-            InfiniteList::new("paging")
-                .children((0..self.rows).map(|ix| div().h(px(20.0)).child(format!("Row {ix}"))))
-                .on_more(move |_, cx| view.update(cx, |paging, _| paging.asked += 1)),
-        )
-    }
-}
-
-#[gpui::test]
-fn the_end_in_view_asks_for_more_once_a_page(cx: &mut TestAppContext) {
-    setup(cx);
-    let (view, cx) = cx.add_window_view(|_, _| Paging { rows: 3, asked: 0 });
-    settle(cx);
-    assert_eq!(view.read_with(cx, |paging, _| paging.asked), 1);
-    settle(cx);
-    assert_eq!(
-        view.read_with(cx, |paging, _| paging.asked),
-        1,
-        "staying in view asks no more"
-    );
-    view.update(cx, |paging, cx| {
-        paging.rows = 6;
-        cx.notify();
-    });
-    settle(cx);
-    assert_eq!(
-        view.read_with(cx, |paging, _| paging.asked),
-        2,
-        "a new page asks again"
-    );
-}
-
-/// Three sortable rows; the moves the owner hears.
-struct Sorting(Rc<RefCell<Vec<(usize, usize)>>>);
-
-impl Render for Sorting {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let moves = self.0.clone();
-        NAMES[..3]
-            .iter()
-            .fold(SortableList::new("sorting"), |list, name| {
-                list.row(*name, ListItem::new(*name, *name))
-            })
-            .on_reorder(move |from, to, _, _| moves.borrow_mut().push((from, to)))
-    }
-}
-
-#[gpui::test]
-fn alt_with_arrows_moves_the_current_row(cx: &mut TestAppContext) {
-    setup(cx);
-    let moves = Rc::new(RefCell::new(Vec::new()));
-    let heard = moves.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Sorting(heard));
-    settle(cx);
-    cx.simulate_click(row(0), Modifiers::none());
-    settle(cx);
-    cx.simulate_keystrokes("alt-down down alt-up alt-up");
-    settle(cx);
-    assert_eq!(*moves.borrow(), [(0, 1), (2, 1), (1, 0)]);
-}
-
-/// A thousand rows, 20 tall, in a box 200 tall; it keeps the rows it was asked to build.
-struct Long(Rc<RefCell<Vec<usize>>>);
-
-impl Render for Long {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let built = self.0.clone();
-        VirtualList::new("long", 1000, move |ix, _, _| {
-            built.borrow_mut().push(ix);
-            div()
-                .h(px(20.0))
-                .child(format!("Row {ix}"))
-                .into_any_element()
-        })
-        .h(px(200.0))
-    }
-}
-
-#[gpui::test]
-fn a_long_list_builds_only_what_is_near_the_view(cx: &mut TestAppContext) {
-    setup(cx);
-    let built = Rc::new(RefCell::new(Vec::new()));
-    let seen = built.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Long(seen));
-    settle(cx);
-    let most = built.borrow().iter().copied().max().expect("some rows");
-    assert!((9..60).contains(&most), "built up to row {most} of 1000");
-}
-
-/// Enter, pressed and let go: a row opens on the release.
-fn enter(cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes("enter");
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").expect("a key"),
-    });
-}
-
-#[gpui::test]
-fn enter_or_a_double_press_opens_a_row(cx: &mut TestAppContext) {
-    setup(cx);
-    let (view, cx) = cx.add_window_view(|_, _| Picks(Vec::new(), Vec::new(), None, false));
-    settle(cx);
-    cx.simulate_click(row(1), Modifiers::none());
-    settle(cx);
-    enter(cx);
-    settle(cx);
-    for count in [1, 2] {
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: gpui::MouseButton::Left,
-            position: row(3),
-            modifiers: Modifiers::none(),
-            click_count: count,
-            first_mouse: false,
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: gpui::MouseButton::Left,
-            position: row(3),
-            modifiers: Modifiers::none(),
-            click_count: count,
-        });
-    }
-    settle(cx);
-    let opened: Vec<String> = view.read_with(cx, |picks, _| {
-        picks.1.iter().map(|key| key.to_string()).collect()
-    });
-    assert_eq!(opened, ["b", "d"]);
-}
-
-#[gpui::test]
-fn keys_pass_over_a_disabled_row_and_never_pick_or_open_it(cx: &mut TestAppContext) {
-    setup(cx);
-    let (view, cx) = cx.add_window_view(|_, _| Picks(Vec::new(), Vec::new(), Some("b"), false));
-    settle(cx);
-    cx.simulate_click(row(0), Modifiers::none());
-    settle(cx);
-    cx.simulate_keystrokes("down");
-    settle(cx);
-    assert_eq!(picks(&view, cx), ["c"], "down steps over the disabled row");
-    cx.simulate_keystrokes("up");
-    enter(cx);
-    cx.simulate_keystrokes("cmd-a");
-    settle(cx);
-    assert_eq!(
-        picks(&view, cx),
-        ["a", "c", "d"],
-        "all leaves the disabled row out"
-    );
-    let opened: Vec<String> = view.read_with(cx, |picks, _| {
-        picks.1.iter().map(|key| key.to_string()).collect()
-    });
-    assert_eq!(
-        opened,
-        ["a"],
-        "up landed on the first row, not the disabled one"
-    );
-}
-
-#[gpui::test]
-fn the_cursor_stays_on_its_row_when_the_rows_reorder(cx: &mut TestAppContext) {
-    setup(cx);
-    let (view, cx) = cx.add_window_view(|_, _| Picks(Vec::new(), Vec::new(), None, false));
-    settle(cx);
-    cx.simulate_click(row(0), Modifiers::none());
-    settle(cx);
-    view.update(cx, |picks, cx| {
-        picks.3 = true;
-        cx.notify();
-    });
-    settle(cx);
-    enter(cx);
-    cx.simulate_keystrokes("up");
-    settle(cx);
-    let opened: Vec<String> = view.read_with(cx, |picks, _| {
-        picks.1.iter().map(|key| key.to_string()).collect()
-    });
-    assert_eq!(opened, ["a"], "enter opens the row the cursor was on");
-    assert_eq!(picks(&view, cx), ["b"], "up moves from where that row went");
-}
-
 mod rows;
+
+mod more;
+use more::{enter, scroll};

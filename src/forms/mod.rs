@@ -97,13 +97,14 @@ pub use pairs::{FieldArray, KeyValueInput, ListInput};
 pub use path::PathInput;
 pub(crate) use path::choose;
 pub use pattern::{RegexInput, regex_highlights};
-pub(crate) use picks::{Grid, finder, grid, rows};
+pub(crate) use picks::{Grid, finder, grid, rows, set_finder_disabled};
 pub use pin::PinInput;
 pub use radio::{Radio, RadioGroup};
 pub use rating::Rating;
 pub use search::SearchInput;
+pub(crate) use select::Picker;
 pub use select::Select;
-pub(crate) use select::{Listing, field_button, field_text, listing};
+pub(crate) use select::{A11yDisabled, Listing, field_button, field_text, listing};
 pub(crate) use signature::{Drawing, ink, pen};
 pub use signature::{SignaturePad, Stroke};
 pub(crate) use slider::keyed;
@@ -115,13 +116,14 @@ pub use structure::{
 pub use switch::Switch;
 pub(crate) use syntax::{Syntax, syntax_of};
 pub use tags::TagInput;
+pub(crate) use text::accessibility::{AccessibleElement, Semantics};
 pub(crate) use text::{
     Backspace, Delete, DeleteWordLeft, Down, Enter, Redo, Submit, Undo, Up, bind_keys, from_utf16,
     to_utf16,
 };
 pub use text::{
     Copy, Cut, Highlight, History, InputEvent, Paste, SelectAll, TextInput, TextInputOwner,
-    set_input_owner_reporter,
+    focused_text_input_bounds, set_input_owner_reporter,
 };
 pub use transfer::TransferList;
 pub use unit::UnitInput;

@@ -10,7 +10,7 @@ use jiff::civil::Date;
 use super::{
     super::{
         options::{Run, float, surface},
-        select::{field_button, field_text},
+        select::{A11yDisabled, field_button, field_text},
     },
     Calendar,
     calendar::OnDate,
@@ -106,9 +106,15 @@ pub(crate) fn picker_field(
         Rc::new(move |window, cx| toggle(&state, false, &trigger, window, cx))
     };
     let popup = open.then(|| popup(close, anchor, window, cx));
-    let subtle = cx.theme().colors.fg_subtle;
     let (click, keys, measure, focus) = (state.clone(), state.clone(), state, trigger.clone());
-    field_button(id, &trigger, size, disabled, window, cx)
+    let field = field_button(id, &trigger, size, disabled, window, cx);
+    let subtle = cx.theme().colors.fg_subtle;
+    field
+        .role(gpui::Role::ComboBox)
+        .aria_label(placeholder.clone())
+        .aria_placeholder(placeholder.clone())
+        .aria_expanded(open)
+        .when_some(shown.clone(), |field, value| field.aria_value(value))
         .when(!disabled, |field| {
             let focus_keys = focus.clone();
             field
@@ -230,7 +236,7 @@ impl RenderOnce for DatePicker {
             self.on_change,
         );
         let state = dropdown(&id, window, cx);
-        picker_field(
+        let field = picker_field(
             self.id,
             Face {
                 icon: IconName::Calendar,
@@ -263,7 +269,12 @@ impl RenderOnce for DatePicker {
             },
             window,
             cx,
-        )
+        );
+        if self.disabled {
+            A11yDisabled::new(field).into_any_element()
+        } else {
+            field.into_any_element()
+        }
     }
 }
 

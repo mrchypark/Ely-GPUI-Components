@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ElementId, EmptyView, Entity, EntityId,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Point, RenderOnce, ScrollDelta,
-    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, canvas, div, fill, size,
+    AnyElement, App, AppContext as _, Bounds, DispatchPhase, ElementId, EmptyView, Entity,
+    EntityId, HitboxBehavior, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    RenderOnce, ScrollDelta, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent,
+    TouchPhase, Window, canvas, div, fill, size,
 };
 
 use super::{
@@ -23,92 +24,15 @@ pub(crate) type OnViewport = Rc<dyn Fn(Viewport, &mut Window, &mut App)>;
 type Drawn = (Vec<(f32, f32)>, Option<SharedString>);
 
 /// A drag that pans a canvas, and whose canvas it is.
-struct Pan {
-    owner: EntityId,
-}
-
-/// The canvas's box, and the pointer and viewport at the press of a pan under way.
-#[derive(Default)]
-struct Plane {
-    bounds: Bounds<Pixels>,
-    grip: Option<(Point<Pixels>, Viewport)>,
-}
-
-/// Endless plane; drag/wheel pans, modifier-wheel or GPUI pinch zooms. Do not combine pinch paths.
-#[derive(IntoElement)]
-pub struct InfiniteCanvas {
-    id: ElementId,
-    viewport: Viewport,
-    shapes: Vec<Shape>,
-    links: Vec<Link>,
-    artboards: Vec<Artboard>,
-    guides: Vec<Guide>,
-    rulers: bool,
-    layers: Vec<AnyElement>,
-    on_viewport: Option<OnViewport>,
-}
-
-impl InfiniteCanvas {
-    pub fn new(id: impl Into<ElementId>, viewport: Viewport) -> Self {
-        Self {
-            id: id.into(),
-            viewport,
-            shapes: Vec::new(),
-            links: Vec::new(),
-            artboards: Vec::new(),
-            guides: Vec::new(),
-            rulers: false,
-            layers: Vec::new(),
-            on_viewport: None,
-        }
-    }
-
-    pub fn shapes(mut self, shapes: impl IntoIterator<Item = Shape>) -> Self {
-        self.shapes = shapes.into_iter().collect();
-        self
-    }
-
-    /// Lines between shapes that follow them, drawn over the shapes; each names two shapes on the canvas.
-    pub fn links(mut self, links: impl IntoIterator<Item = Link>) -> Self {
-        self.links = links.into_iter().collect();
-        self
-    }
-
-    pub fn artboards(mut self, artboards: impl IntoIterator<Item = Artboard>) -> Self {
-        self.artboards = artboards.into_iter().collect();
-        self
-    }
-
-    pub fn guides(mut self, guides: impl IntoIterator<Item = Guide>) -> Self {
-        self.guides = guides.into_iter().collect();
-        self
-    }
-
-    /// Rulers along the top and the left, in canvas units.
-    pub fn rulers(mut self) -> Self {
-        self.rulers = true;
-        self
-    }
-
-    /// Lays an element over the plane, in its view's pixels, as a selection or handles are.
-    pub fn layer(mut self, element: impl IntoElement) -> Self {
-        self.layers.push(element.into_any_element());
-        self
-    }
-
-    /// Gets the viewport after each pan and zoom.
-    pub fn on_viewport(
-        mut self,
-        handler: impl Fn(Viewport, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_viewport = Some(Rc::new(handler));
-        self
-    }
-}
+#[path = "plane_model.rs"]
+mod model;
+pub use model::InfiniteCanvas;
+use model::{Pan, Plane};
 
 impl RenderOnce for InfiniteCanvas {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let touch_pannable = self.touch_pannable;
         let local = use_seeded((id.clone(), "view"), self.viewport, window, cx);
         let plane: Entity<Plane> =
             window.use_keyed_state((id.clone(), "plane"), cx, |_, _| Plane::default());
@@ -375,8 +299,9 @@ impl RenderOnce for InfiniteCanvas {
         };
         let owner = plane.entity_id();
         let (pinch, pinched, zoomed) = (set.clone(), plane.clone(), local.clone());
-        let (wheel, pan, drop) = (set.clone(), set, plane.clone());
-        let (scrolled, dragged, pressed) = (plane.clone(), plane.clone(), plane);
+        let (wheel, pan, touch_pan, drop) = (set.clone(), set.clone(), set, plane.clone());
+        let (scrolled, dragged, pressed, touched) =
+            (plane.clone(), plane.clone(), plane.clone(), plane);
         let (live, held) = (local.clone(), local.clone());
         div()
             .id(id)
@@ -388,7 +313,10 @@ impl RenderOnce for InfiniteCanvas {
             .on_pinch(move |event, window, cx| {
                 cx.stop_propagation();
                 if event.phase == TouchPhase::Cancelled {
-                    pinched.update(cx, |plane, _| plane.grip = None);
+                    pinched.update(cx, |plane, _| {
+                        plane.grip = None;
+                        plane.touch = None;
+                    });
                     return;
                 }
                 let factor = 1.0 + event.delta;
@@ -402,13 +330,19 @@ impl RenderOnce for InfiniteCanvas {
                 }
                 if event.delta == 0.0 {
                     if event.phase == TouchPhase::Started {
-                        pinched.update(cx, |plane, _| plane.grip = None);
+                        pinched.update(cx, |plane, _| {
+                            plane.grip = None;
+                            plane.touch = None;
+                        });
                     }
                     return;
                 }
                 let next = zoomed.read(cx).value.zoomed(factor, about);
                 if next.x.is_finite() && next.y.is_finite() {
-                    pinched.update(cx, |plane, _| plane.grip = None);
+                    pinched.update(cx, |plane, _| {
+                        plane.grip = None;
+                        plane.touch = None;
+                    });
                     pinch(next, window, cx);
                 }
             })
@@ -454,6 +388,53 @@ impl RenderOnce for InfiniteCanvas {
                 );
             })
             .on_drop(move |_: &Pan, _, cx| drop.update(cx, |plane, _| plane.grip = None))
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| {
+                        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                            if !touch_pannable {
+                                return;
+                            }
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            if event.phase == TouchPhase::Started {
+                                if window.default_prevented()
+                                    || !hitbox.is_hovered_at(event.start_position, window)
+                                {
+                                    return;
+                                }
+                                let start = local.read(cx).value;
+                                touched.update(cx, |plane, _| {
+                                    plane.touch = Some((event.start_position, start));
+                                });
+                            }
+                            let Some((from, start)) = touched.read(cx).touch else {
+                                return;
+                            };
+                            if from != event.start_position {
+                                return;
+                            };
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if event.phase == TouchPhase::Cancelled {
+                                touched.update(cx, |plane, _| plane.touch = None);
+                                return;
+                            }
+                            let by = event.position - from;
+                            touch_pan(start.panned((f32::from(by.x), f32::from(by.y))), window, cx);
+                            if event.phase == TouchPhase::Ended {
+                                touched.update(cx, |plane, _| plane.touch = None);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .child(painted)
             .children(names)
             .children(texts)

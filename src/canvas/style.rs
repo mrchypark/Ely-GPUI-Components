@@ -26,6 +26,7 @@ pub struct ColorPanel {
     id: ElementId,
     color: Hsla,
     swatches: Vec<(SharedString, Hsla)>,
+    disabled: bool,
     on_change: OnEdit<Hsla>,
 }
 
@@ -39,6 +40,7 @@ impl ColorPanel {
             id: id.into(),
             color: color.into(),
             swatches: Vec::new(),
+            disabled: false,
             on_change: Rc::new(on_change),
         }
     }
@@ -52,6 +54,12 @@ impl ColorPanel {
             .into_iter()
             .map(|(name, color)| (name.into(), color.into()))
             .collect();
+        self
+    }
+
+    /// Shows the colors without allowing a new one to be picked.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -71,12 +79,15 @@ impl RenderOnce for ColorPanel {
             .flex_col()
             .gap_3()
             .child(
-                ColorPicker::new((self.id.clone(), "picker"), self.color).on_change(report(picked)),
+                ColorPicker::new((self.id.clone(), "picker"), self.color)
+                    .disabled(self.disabled)
+                    .on_change(report(picked)),
             )
             .when(!self.swatches.is_empty(), |panel| {
                 panel.child(caption("Document colors", cx)).child(
                     ColorPalette::new((self.id, "swatches"), self.swatches)
                         .selected(self.color)
+                        .disabled(self.disabled)
                         .on_change(report(chosen)),
                 )
             })

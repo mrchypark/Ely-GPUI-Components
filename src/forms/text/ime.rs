@@ -34,7 +34,18 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> TextInputConfiguration {
-        self.input_configuration.clone()
+        let configuration = self.input_configuration.clone();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let configuration = {
+            let mut configuration = configuration;
+            configuration.secure = self.secure;
+            configuration.read_only = self.read_only;
+            if self.read_only {
+                configuration.soft_keyboard = gpui::SoftKeyboardPolicy::Suppress;
+            }
+            configuration
+        };
+        configuration
     }
 
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -109,7 +120,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
+        if self.disabled || self.read_only {
             return;
         }
         log::debug!(

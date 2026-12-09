@@ -253,9 +253,10 @@ fn tab_stays_inside_an_open_palette(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[should_panic(expected = "disabled")]
-fn search_refuses_disabled_results(cx: &mut TestAppContext) {
-    host(Kind::Disabled, cx);
+fn search_keeps_disabled_results_inert(cx: &mut TestAppContext) {
+    let (view, cx) = host(Kind::Disabled, cx);
+    press("enter", cx);
+    assert_eq!(got(&view, cx), (true, None));
 }
 
 #[gpui::test]

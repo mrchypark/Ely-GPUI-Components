@@ -46,6 +46,7 @@ pub struct Reply {
     id: ElementId,
     field: Entity<TextInput>,
     on_send: Run,
+    disabled: bool,
 }
 
 impl Reply {
@@ -58,12 +59,31 @@ impl Reply {
             id: id.into(),
             field: field.clone(),
             on_send: Rc::new(on_send),
+            disabled: false,
         }
+    }
+
+    /// Keeps a reply visible without editing, sending, focus, or Enter submission.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for Reply {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let root_disabled = window.use_keyed_state((self.id.clone(), "disabled"), cx, |_, _| false);
+        let was_disabled = *root_disabled.read(cx);
+        if was_disabled != self.disabled {
+            let focus = self.field.read(cx).focus().clone();
+            self.field
+                .update(cx, |field, cx| field.set_disabled(self.disabled, cx));
+            if self.disabled && focus.is_focused(window) {
+                window.blur(cx);
+            }
+            root_disabled.update(cx, |was_disabled, _| *was_disabled = self.disabled);
+        }
+        let disabled = self.disabled || self.field.read(cx).is_disabled();
         let empty = self.field.read(cx).text().trim().is_empty();
         let (send, enter) = (self.on_send.clone(), self.on_send);
         div()
@@ -71,6 +91,9 @@ impl RenderOnce for Reply {
             .items_center()
             .gap_2()
             .capture_action(move |_: &Enter, window, cx| {
+                if disabled {
+                    return;
+                }
                 cx.stop_propagation();
                 if !empty {
                     log::info!("reply: sent");
@@ -88,10 +111,14 @@ impl RenderOnce for Reply {
                     (self.id.clone(), "send"),
                     i18n::text(cx, "comments.reply", &[]),
                 )
+                .debug_selector(|| "comment-reply-send".into())
                 .variant(ButtonVariant::Primary)
                 .size(ControlSize::Sm)
-                .disabled(empty)
+                .disabled(disabled || empty)
                 .on_click(move |_, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     log::info!("reply: sent");
                     send(window, cx)
                 }),
@@ -109,6 +136,7 @@ pub struct CommentThread {
     reply: Option<(Entity<TextInput>, Run)>,
     on_resolve: Option<OnFlag>,
     on_react: Option<OnReact>,
+    disabled: bool,
 }
 
 impl CommentThread {
@@ -127,12 +155,19 @@ impl CommentThread {
             reply: None,
             on_resolve: None,
             on_react: None,
+            disabled: false,
         }
     }
 
     /// Marks the thread the reader is on.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Keeps the thread readable without allowing resolving or reactions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -167,6 +202,7 @@ impl RenderOnce for CommentThread {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let resolved = self.thread.resolved;
+        let disabled = self.disabled;
         let resolve = self.on_resolve.clone().map(|resolve| {
             Button::new(
                 (self.id.clone(), "resolve"),
@@ -180,14 +216,19 @@ impl RenderOnce for CommentThread {
                     &[],
                 ),
             )
+            .debug_selector(|| "comment-thread-resolve".into())
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .icon(if resolved {
                 IconName::RotateCcw
             } else {
                 IconName::Check
             })
             .on_click(move |_, window, cx| {
+                if disabled {
+                    return;
+                }
                 cx.stop_propagation();
                 log::info!("comment thread: resolved {}", !resolved);
                 resolve(!resolved, window, cx)
@@ -205,10 +246,11 @@ impl RenderOnce for CommentThread {
                         (self.id.clone(), format!("reactions-{ix}")),
                         comment.reactions.clone(),
                     )
+                    .disabled(disabled)
                     .when_some(self.usable_bounds, |overlay, bounds| {
                         overlay.usable_bounds(bounds)
                     });
-                    match react {
+                    match (!disabled).then_some(react).flatten() {
                         Some(react) => reactions
                             .on_toggle(move |emoji, window, cx| react(ix, emoji, window, cx)),
                         None => reactions,
@@ -306,6 +348,7 @@ impl RenderOnce for CommentThread {
                     Reply::new((self.id.clone(), "reply"), &field, move |window, cx| {
                         send(window, cx)
                     })
+                    .disabled(disabled)
                 }))
             })
     }

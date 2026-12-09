@@ -25,6 +25,7 @@ pub struct ArtifactPanel {
     version: Option<(usize, usize, Pick)>,
     on_copy: Option<Run>,
     on_download: Option<Run>,
+    disabled: bool,
 }
 
 impl ArtifactPanel {
@@ -38,6 +39,7 @@ impl ArtifactPanel {
             version: None,
             on_copy: None,
             on_download: None,
+            disabled: false,
         }
     }
 
@@ -73,6 +75,12 @@ impl ArtifactPanel {
         self.on_download = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the artifact readable while disabling its controls.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ArtifactPanel {
@@ -85,6 +93,7 @@ impl RenderOnce for ArtifactPanel {
         let reading = window.use_keyed_state((self.id.clone(), "source"), cx, |_, _| false);
         let both = self.preview.is_some() && self.source.is_some();
         let showing_source = self.preview.is_none() || (both && *reading.read(cx));
+        let disabled = self.disabled;
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let action = |key: &'static str, icon: IconName, tip: &'static str, run: Run| {
@@ -92,6 +101,7 @@ impl RenderOnce for ArtifactPanel {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip(tip)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("artifact: {tip}");
                     run(window, cx)
@@ -103,6 +113,7 @@ impl RenderOnce for ArtifactPanel {
                 if showing_source { "source" } else { "preview" },
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .segment("preview", "Preview", Some(IconName::Eye))
             .segment("source", "Source", Some(IconName::Code))
             .on_change(move |key, _, cx| {
@@ -121,6 +132,7 @@ impl RenderOnce for ArtifactPanel {
                 total,
                 move |to, window, cx| pick(to, window, cx),
             )
+            .disabled(disabled)
             .into_any_element()
         });
         let copy = (self.on_copy)

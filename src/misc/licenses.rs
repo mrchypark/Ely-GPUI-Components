@@ -40,6 +40,7 @@ impl Package {
 pub struct LicenseViewer {
     id: ElementId,
     packages: Vec<Package>,
+    disabled: bool,
 }
 
 impl LicenseViewer {
@@ -47,7 +48,13 @@ impl LicenseViewer {
         Self {
             id: id.into(),
             packages: packages.into_iter().collect(),
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -72,6 +79,7 @@ impl RenderOnce for LicenseViewer {
         let colors = &theme.colors;
         let list = self.packages.iter().enumerate().fold(
             SelectableList::new((id.clone(), "list"))
+                .disabled(self.disabled)
                 .selected([at.to_string()])
                 .on_change(move |keys, _, cx| {
                     let Some(key) = keys.first() else {

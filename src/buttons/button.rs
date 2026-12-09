@@ -1,10 +1,11 @@
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton,
+    App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, Pixels,
     RenderOnce, Role, SharedString, StatefulInteractiveElement, Window, div, prelude::*,
     transparent_black,
 };
 
 use crate::{
+    forms::{AccessibleElement, Semantics},
     i18n,
     motion::Spinner,
     primitives::{FocusRing, Icon, IconName},
@@ -133,6 +134,7 @@ pub struct Button {
     id: ElementId,
     debug_selector: Option<String>,
     label: SharedString,
+    aria_label: Option<SharedString>,
     icon: Option<IconName>,
     trailing_icon: Option<IconName>,
     shortcut: Option<SharedString>,
@@ -141,6 +143,7 @@ pub struct Button {
     disabled: bool,
     loading: bool,
     full_width: bool,
+    horizontal_padding: Option<Pixels>,
     focus: Option<FocusHandle>,
     pub(crate) slot: Option<Slot>,
     on_click: Option<ClickHandler>,
@@ -152,6 +155,7 @@ impl Button {
             id: id.into(),
             debug_selector: None,
             label: label.into(),
+            aria_label: None,
             icon: None,
             trailing_icon: None,
             shortcut: None,
@@ -160,6 +164,7 @@ impl Button {
             disabled: false,
             loading: false,
             full_width: false,
+            horizontal_padding: None,
             focus: None,
             slot: None,
             on_click: None,
@@ -188,6 +193,12 @@ impl Button {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Names an icon-only control without adding visible text.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -225,6 +236,12 @@ impl Button {
         self
     }
 
+    /// Overrides the horizontal inset without changing the button's vertical or touch sizing.
+    pub fn horizontal_padding(mut self, padding: Pixels) -> Self {
+        self.horizontal_padding = Some(padding);
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -235,7 +252,7 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let tone = tone(self.variant, &theme.colors);
         let (text, icon_size) = label_size(self.size);
@@ -245,7 +262,14 @@ impl RenderOnce for Button {
         let platform = cx.theme().platform;
         let hint = self.shortcut.map(|source| shortcut_text(&source, platform));
         let spinner = (self.id.clone(), "spinner");
-        let name = self.label.clone();
+        let name = self.aria_label.unwrap_or_else(|| self.label.clone());
+        let disabled = self.disabled;
+        let full_width = self.full_width;
+        let horizontal_padding = self.horizontal_padding;
+        let debug_selector = self.debug_selector;
+        let label_debug_selector = debug_selector.clone();
+        let minimum_height =
+            theme.touch_minimum(theme.control_height(self.size).to_pixels(window.rem_size()));
         let parts = div()
             .flex()
             .min_w_0()
@@ -253,7 +277,22 @@ impl RenderOnce for Button {
             .gap_1p5()
             .when_some(self.icon, |el, name| el.child(icon(name)))
             .when(!self.label.is_empty(), |el| {
-                el.child(div().min_w_0().child(Ellipsis::new(self.label)))
+                if full_width {
+                    el.child(
+                        div()
+                            .debug_selector(|| {
+                                label_debug_selector
+                                    .filter(|_| horizontal_padding.is_some())
+                                    .map(|selector| format!("{selector}-label"))
+                                    .unwrap_or_else(|| "full-width-button-label".into())
+                            })
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(self.label),
+                    )
+                } else {
+                    el.child(div().min_w_0().child(Ellipsis::new(self.label)))
+                }
             })
             .when_some(self.trailing_icon, |el, name| el.child(icon(name)))
             .when_some(hint, |el, hint| {
@@ -266,9 +305,9 @@ impl RenderOnce for Button {
                 )
             });
 
-        div()
+        let body = div()
             .id(self.id)
-            .when_some(self.debug_selector, |el, selector| {
+            .when_some(debug_selector, |el, selector| {
                 el.debug_selector(|| selector)
             })
             .role(Role::Button)
@@ -283,7 +322,10 @@ impl RenderOnce for Button {
             .gap_1p5()
             .h(theme.control_height(self.size))
             .map(|el| theme.touch_target(el))
-            .when(!link, |el| el.px(theme.control_padding(self.size)))
+            .when_some(horizontal_padding, |el, padding| el.px(padding))
+            .when(horizontal_padding.is_none() && !link, |el| {
+                el.px(theme.control_padding(self.size))
+            })
             .border_1()
             .border_color(tone.border)
             .map(|el| match self.slot {
@@ -296,7 +338,9 @@ impl RenderOnce for Button {
             .font_weight(FontWeight::MEDIUM)
             .text_color(tone.fg)
             .bg(tone.bg)
-            .when(self.full_width, |el| el.w_full())
+            .when(self.full_width, |el| {
+                el.w_full().h_auto().min_h(minimum_height).py_0p5()
+            })
             .map(|el| {
                 if !self.loading {
                     return el.child(parts);
@@ -312,7 +356,7 @@ impl RenderOnce for Button {
                 )
             })
             .map(|el| {
-                if self.disabled {
+                if disabled {
                     return el
                         .aria_description(i18n::text(cx, "state.unavailable", &[]))
                         .opacity(0.45)
@@ -336,6 +380,14 @@ impl RenderOnce for Button {
                     .focus_ring(cx)
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .when_some(self.on_click, |el, handler| el.on_click(handler))
-            })
+            });
+
+        AccessibleElement {
+            body,
+            semantics: Semantics {
+                disabled,
+                ..Default::default()
+            },
+        }
     }
 }

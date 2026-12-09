@@ -78,6 +78,7 @@ pub struct ContainerList {
     on_toggle: Option<OnKey>,
     on_restart: Option<OnKey>,
     on_logs: Option<OnKey>,
+    disabled: bool,
 }
 
 impl ContainerList {
@@ -89,7 +90,13 @@ impl ContainerList {
             on_toggle: None,
             on_restart: None,
             on_logs: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_open(
@@ -131,6 +138,7 @@ impl RenderOnce for ContainerList {
         let id = self.id;
         let theme = cx.theme();
         let muted = theme.colors.fg_muted;
+        let disabled = self.disabled;
         let list = self.containers.iter().fold(
             SelectableList::new((id.clone(), "list")),
             |list, container| {
@@ -143,7 +151,11 @@ impl RenderOnce for ContainerList {
                         row_action(
                             IconButton::new((id.clone(), format!("{tip}-{key}")), icon)
                                 .tooltip(tip)
+                                .disabled(disabled)
                                 .on_click(move |_, window, cx| {
+                                    if disabled {
+                                        return;
+                                    }
                                     log::info!("container list: {tip} {key}");
                                     handler(&key, window, cx);
                                 }),
@@ -153,6 +165,7 @@ impl RenderOnce for ContainerList {
                 list.row(
                     key.clone(),
                     ListItem::new((id.clone(), format!("row-{key}")), container.name.clone())
+                        .disabled(disabled)
                         .description(described(container))
                         .leading(Icon::new(IconName::Package).size(IconSize::Md).color(muted))
                         .trailing(
@@ -178,6 +191,9 @@ impl RenderOnce for ContainerList {
         );
         match self.on_open {
             Some(on_open) => list.on_activate(move |key, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("container list: open {key}");
                 on_open(key, window, cx)
             }),

@@ -156,7 +156,9 @@ impl MaskedInput {
 impl RenderOnce for MaskedInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         masking(&self.id, &self.state, &self.mask, window, cx);
-        let field = Input::new(&self.state).size(self.size);
+        let field = Input::new(&self.state)
+            .size(self.size)
+            .least(mask_hint(&self.mask));
         match self.prefix {
             Some(prefix) => field.prefix(prefix),
             None => field,

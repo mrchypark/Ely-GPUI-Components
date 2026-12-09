@@ -1,6 +1,7 @@
 mod calendar_touch;
 mod choices;
 mod colors;
+mod combobox_preview;
 mod dates;
 mod hover_touch;
 mod number;
@@ -9,6 +10,7 @@ mod popup;
 mod shown;
 mod stale;
 mod structure;
+mod switch;
 mod tags;
 mod touch;
 mod upload;

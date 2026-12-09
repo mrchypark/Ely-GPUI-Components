@@ -103,6 +103,7 @@ pub struct Playground {
     id: ElementId,
     knobs: Vec<Knob>,
     preview: Preview,
+    disabled: bool,
 }
 
 impl Playground {
@@ -133,7 +134,14 @@ impl Playground {
             id,
             knobs,
             preview: Rc::new(preview),
+            disabled: false,
         }
+    }
+
+    /// Keeps knob values and the preview visible without changing settings or focus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -157,12 +165,18 @@ impl RenderOnce for Playground {
         let preview = (self.preview)(&now, window, cx);
         let theme = cx.theme();
         let colors = &theme.colors;
+        let disabled = self.disabled;
         let rows = self.knobs.iter().map(|knob| {
             let (name, set) = (knob.name().clone(), settings.clone());
             let key = (id.clone(), format!("knob-{name}"));
             let control = match knob {
                 Knob::Toggle(..) => Switch::new(key, now.on(&name))
+                    .name(name.clone())
+                    .disabled(disabled)
                     .on_change(move |on, _, cx| {
+                        if disabled {
+                            return;
+                        }
                         set.update(cx, |settings, cx| {
                             settings.value.1.set(&name, Setting::On(on));
                             cx.notify();
@@ -176,7 +190,11 @@ impl RenderOnce for Playground {
                         .map(|option| Choice::new(option.clone(), option.clone())),
                 )
                 .selected(now.picked(&name).clone())
+                .disabled(disabled)
                 .on_change(move |option, _, cx| {
+                    if disabled {
+                        return;
+                    }
                     set.update(cx, |settings, cx| {
                         settings.value.1.set(&name, Setting::Picked(option.clone()));
                         cx.notify();
@@ -192,7 +210,11 @@ impl RenderOnce for Playground {
                             Slider::new(key, now.number(&name))
                                 .range(*least, *most)
                                 .step(*step)
+                                .disabled(disabled)
                                 .on_change(move |value, _, cx| {
+                                    if disabled {
+                                        return;
+                                    }
                                     set.update(cx, |settings, cx| {
                                         settings.value.1.set(&name, Setting::Number(value));
                                         cx.notify();

@@ -1,9 +1,11 @@
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::*,
 };
 
 use crate::{
+    forms::{Input, InputEvent, TextInput},
     layout::{Collapsible, seeded::use_seeded},
     primitives::Disclosure,
     theme::{ActiveTheme, ControlSize, TextSize},
@@ -69,9 +71,11 @@ impl RenderOnce for DescriptionList {
                             spoken.map(|spoken| SharedString::from(format!("{label}: {spoken}")));
                         let label = div().text_color(colors.fg_muted).child(label);
                         div()
-                            .id(ElementId::Name(
-                                said.clone()
-                                    .unwrap_or_else(|| format!("description-{ix}").into()),
+                            .id((
+                                ElementId::Name(
+                                    said.clone().unwrap_or_else(|| "description".into()),
+                                ),
+                                format!("row-{ix}"),
                             ))
                             .when_some(said, |row, said| row.role(Role::Label).aria_label(said))
                             .flex()
@@ -136,6 +140,7 @@ impl PropertyGroup {
 pub struct PropertyGrid {
     id: ElementId,
     groups: Vec<PropertyGroup>,
+    disabled: bool,
 }
 
 impl PropertyGrid {
@@ -143,6 +148,7 @@ impl PropertyGrid {
         Self {
             id: id.into(),
             groups: Vec::new(),
+            disabled: false,
         }
     }
 
@@ -150,6 +156,48 @@ impl PropertyGrid {
         self.groups.push(group);
         self
     }
+
+    /// Keeps field editors and group folding inert.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// A text editor whose change callback is retained with the property grid.
+    pub fn text_input(
+        id: impl Into<ElementId>,
+        value: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        disabled: bool,
+        on_change: impl Fn(String, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (id, value, label) = (id.into(), value.into(), label.into());
+        let held = window.use_keyed_state((id.clone(), "text"), cx, |window, cx| {
+            let input = cx.new(|cx| {
+                let mut input = TextInput::new(window, cx).label(label);
+                input.set_text(value.to_string(), cx);
+                input.set_disabled(disabled, cx);
+                input
+            });
+            let callback = std::rc::Rc::new(on_change);
+            let sub = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                if *event == InputEvent::Changed {
+                    callback(input.read(cx).text().to_owned(), cx);
+                }
+            });
+            HeldPropertyText { input, _sub: sub }
+        });
+        let input = held.read(cx).input.clone();
+        input.update(cx, |input, cx| input.set_disabled(disabled, cx));
+        Input::new(&input).into_any_element()
+    }
+}
+
+struct HeldPropertyText {
+    input: Entity<TextInput>,
+    _sub: Subscription,
 }
 
 impl RenderOnce for PropertyGrid {
@@ -170,7 +218,7 @@ impl RenderOnce for PropertyGrid {
         let theme = cx.theme();
         let colors = &theme.colors;
         let row_height = theme.control_height(ControlSize::Md);
-        let id = self.id.clone();
+        let (id, disabled) = (self.id.clone(), self.disabled);
         div()
             .id(self.id)
             .flex()
@@ -188,24 +236,28 @@ impl RenderOnce for PropertyGrid {
                         .child(
                             div()
                                 .id((id.clone(), format!("group-{ix}")))
+                                .debug_selector(move || format!("property-grid-group-{ix}"))
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .h(row_height)
                                 .px_2()
-                                .cursor_pointer()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(colors.fg)
-                                .hover(|style| style.bg(colors.hover))
-                                .on_click(move |_, _, cx| {
-                                    log::info!(
-                                        "property grid: {key} {}",
-                                        if shown { "folded" } else { "opened" }
-                                    );
-                                    toggle.update(cx, |fold, cx| {
-                                        fold.value = !shown;
-                                        cx.notify();
-                                    })
+                                .when(!disabled, |header| {
+                                    header
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(colors.hover))
+                                        .on_click(move |_, _, cx| {
+                                            log::info!(
+                                                "property grid: {key} {}",
+                                                if shown { "folded" } else { "opened" }
+                                            );
+                                            toggle.update(cx, |fold, cx| {
+                                                fold.value = !shown;
+                                                cx.notify();
+                                            })
+                                        })
                                 })
                                 .child(chevron)
                                 .child(title),

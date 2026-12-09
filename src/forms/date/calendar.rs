@@ -47,6 +47,7 @@ pub struct Calendar {
     today: Option<Date>,
     anchor: Option<Date>,
     focus: Option<FocusHandle>,
+    disabled: bool,
     on_pick: Option<OnDate>,
     on_hover: Option<OnHover>,
     on_escape: Option<Run>,
@@ -64,6 +65,7 @@ impl Calendar {
             today: None,
             anchor: None,
             focus: None,
+            disabled: false,
             on_pick: None,
             on_hover: None,
             on_escape: None,
@@ -101,6 +103,12 @@ impl Calendar {
     /// The day ringed as today. Defaults to the system's date.
     pub fn today(mut self, date: Date) -> Self {
         self.today = Some(date);
+        self
+    }
+
+    /// Shows the month without allowing navigation or selection.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -151,7 +159,12 @@ impl RenderOnce for Calendar {
         let hover = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| None::<Date>);
         let focus = match self.focus {
             Some(handle) => handle,
-            None => tab_stop((self.id.clone(), "focus").into(), true, window, cx),
+            None => tab_stop(
+                (self.id.clone(), "focus").into(),
+                !self.disabled,
+                window,
+                cx,
+            ),
         };
         let focused = focus.is_focused(window);
         let (shown, at, (turned, forward), hovered) = (
@@ -178,9 +191,9 @@ impl RenderOnce for Calendar {
                 });
             })
         };
-        let (min, max) = (self.min, self.max);
+        let (min, max, disabled) = (self.min, self.max, self.disabled);
         let enabled = move |date: Date| {
-            min.is_none_or(|min| date >= min) && max.is_none_or(|max| date <= max)
+            !disabled && min.is_none_or(|min| date >= min) && max.is_none_or(|max| date <= max)
         };
         let pick: OnDate = {
             let (id, on_pick, turn, cursor) =
@@ -234,6 +247,7 @@ impl RenderOnce for Calendar {
                         IconButton::new((self.id.clone(), "prev"), IconName::ChevronLeft)
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .tooltip("Previous month")
                             .on_click(move |_, _, cx| {
                                 let next = at.saturating_sub(1.month());
@@ -246,6 +260,7 @@ impl RenderOnce for Calendar {
                         IconButton::new((self.id.clone(), "next"), IconName::ChevronRight)
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .tooltip("Next month")
                             .on_click(move |_, _, cx| {
                                 let next = at.saturating_add(1.month());
@@ -316,6 +331,9 @@ impl RenderOnce for Calendar {
                             day
                         }
                     })
+                    .when(chosen, |day| {
+                        day.debug_selector(|| "calendar-selected".to_string())
+                    })
                     .when(open, |day| {
                         day.cursor_pointer()
                             .when(!chosen && !inside, |day| {
@@ -383,8 +401,9 @@ impl RenderOnce for Calendar {
             .into_any_element()
         };
         let (keys, on_escape, on_move) = (pick, self.on_escape, self.on_hover);
-        div()
+        let calendar = div()
             .id(self.id)
+            .debug_selector(|| "calendar-root".to_string())
             .track_focus(&focus)
             .flex()
             .flex_col()
@@ -392,7 +411,11 @@ impl RenderOnce for Calendar {
             .w(width)
             .when(theme.touch_mode, |calendar| calendar.max_w_full())
             .p_2()
-            .rounded(theme.radius(Radius::Lg))
+            .rounded(theme.radius(Radius::Lg));
+        if self.disabled {
+            return calendar.child(header).child(weekdays).child(grid);
+        }
+        calendar
             .on_key_down(move |event, window, cx| {
                 let next = match event.keystroke.key.as_str() {
                     "left" => at.saturating_sub(1.day()),

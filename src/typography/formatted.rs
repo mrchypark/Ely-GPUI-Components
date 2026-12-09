@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Task, Window, div,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Task, Window, div,
 };
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -166,7 +167,23 @@ impl PluralText {
 
 impl RenderOnce for PluralText {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        figure(format::plural(self.count, self.one, self.other))
+        let text = format::plural(self.count, self.one, self.other);
+        let (count, unit) = text
+            .split_once(' ')
+            .expect("plural formatting includes the count and unit");
+        div()
+            .debug_selector(|| "plural-text".into())
+            .flex()
+            .flex_wrap()
+            .gap_x_1()
+            .child(
+                tabular(div())
+                    .debug_selector(|| "plural-text-count".into())
+                    .flex()
+                    .flex_wrap()
+                    .children(count.split_inclusive(',').map(|group| group.to_owned())),
+            )
+            .child(unit.to_owned())
     }
 }
 

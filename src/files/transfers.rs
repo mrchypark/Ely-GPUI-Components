@@ -56,6 +56,7 @@ pub struct TransferQueue {
     id: ElementId,
     transfers: Vec<Transfer>,
     asks: Asks,
+    disabled: bool,
 }
 
 impl TransferQueue {
@@ -66,6 +67,7 @@ impl TransferQueue {
             id: id.into(),
             transfers,
             asks: Asks::default(),
+            disabled: false,
         }
     }
 
@@ -73,11 +75,21 @@ impl TransferQueue {
     asks!(resume);
     asks!(retry);
     asks!(cancel);
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for TransferQueue {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let asks = if self.disabled {
+            Asks::default()
+        } else {
+            self.asks.clone()
+        };
         div()
             .debug_selector(|| "transfer-queue".into())
             .flex()
@@ -94,7 +106,7 @@ impl RenderOnce for TransferQueue {
                 row(
                     (self.id.clone(), format!("transfer-{}", transfer.key)).into(),
                     transfer,
-                    &self.asks,
+                    &asks,
                     cx,
                 )
             }))
@@ -108,6 +120,7 @@ pub struct DownloadManager {
     downloads: Vec<Transfer>,
     asks: Asks,
     on_clear: Option<Run>,
+    disabled: bool,
 }
 
 impl DownloadManager {
@@ -122,6 +135,7 @@ impl DownloadManager {
             downloads,
             asks: Asks::default(),
             on_clear: None,
+            disabled: false,
         }
     }
 
@@ -137,12 +151,22 @@ impl DownloadManager {
         self.on_clear = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for DownloadManager {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let asks = if self.disabled {
+            Asks::default()
+        } else {
+            self.asks.clone()
+        };
         let (done, going): (Vec<&Transfer>, Vec<&Transfer>) = self
             .downloads
             .iter()
@@ -151,7 +175,7 @@ impl RenderOnce for DownloadManager {
             row(
                 (self.id.clone(), format!("download-{}", download.key)).into(),
                 download,
-                &self.asks,
+                &asks,
                 cx,
             )
         };
@@ -159,6 +183,7 @@ impl RenderOnce for DownloadManager {
             Button::new((self.id.clone(), "clear"), "Clear")
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(self.disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("download manager: cleared the finished");
                     clear(window, cx)

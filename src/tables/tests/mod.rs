@@ -9,9 +9,13 @@ use gpui::{
     Styled, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
+mod callbacks;
 mod clipboard;
 mod column_touch;
 mod columns;
+mod content_width;
+mod footer;
+mod paging;
 mod stale;
 mod table_touch;
 mod toolbar_bounds;

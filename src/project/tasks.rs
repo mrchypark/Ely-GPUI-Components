@@ -32,6 +32,7 @@ pub struct TaskItem {
     id: ElementId,
     task: Task,
     today: Option<Date>,
+    disabled: bool,
     on_toggle: Option<OnFlag>,
 }
 
@@ -41,8 +42,15 @@ impl TaskItem {
             id: id.into(),
             task,
             today: None,
+            disabled: false,
             on_toggle: None,
         }
+    }
+
+    /// Keeps task details visible while preventing its completion checkbox from changing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// The day due dates count from; the clock's otherwise.
@@ -61,6 +69,7 @@ impl TaskItem {
         let theme = cx.theme();
         let colors = &theme.colors;
         let task = self.task;
+        let disabled = self.disabled;
         let lead: AnyElement = match self.on_toggle {
             Some(on_toggle) => {
                 let (key, named) = (task.key.clone(), task.key.clone());
@@ -77,9 +86,15 @@ impl TaskItem {
                     })
                     .child(
                         Checkbox::new((self.id.clone(), "done"), task.status == Status::Done)
+                            .disabled(disabled)
                             .on_change(move |done, window, cx| {
-                                log::info!("task {key}: {}", if done { "done" } else { "open" });
-                                on_toggle(done, window, cx)
+                                if !disabled {
+                                    log::info!(
+                                        "task {key}: {}",
+                                        if done { "done" } else { "open" }
+                                    );
+                                    on_toggle(done, window, cx)
+                                }
                             }),
                     )
                     .into_any_element()
@@ -159,6 +174,7 @@ pub struct TaskList {
     today: Option<Date>,
     on_open: Option<OnValue>,
     on_toggle: Option<OnTaskToggle>,
+    disabled: bool,
 }
 
 impl TaskList {
@@ -174,7 +190,14 @@ impl TaskList {
             today: None,
             on_open: None,
             on_toggle: None,
+            disabled: false,
         }
+    }
+
+    /// Keeps task rows readable while preventing opening and completion changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// The day due dates count from; the clock's otherwise.
@@ -223,10 +246,11 @@ impl RenderOnce for TaskList {
             }
         };
         let list = self.tasks.into_iter().fold(
-            SelectableList::new((self.id.clone(), "tasks")),
+            SelectableList::new((self.id.clone(), "tasks")).disabled(self.disabled),
             |list, task| {
                 let key = task.key.clone();
-                let item = TaskItem::new((self.id.clone(), format!("task-{key}")), task);
+                let item = TaskItem::new((self.id.clone(), format!("task-{key}")), task)
+                    .disabled(self.disabled);
                 let item = match self.on_toggle.clone() {
                     Some(toggle) => {
                         let ticked = key.clone();
@@ -237,10 +261,13 @@ impl RenderOnce for TaskList {
                 list.row(key, item.item(today, cx))
             },
         );
-        let (id, on_open) = (self.id.clone(), self.on_open);
+        let (id, on_open, disabled) = (self.id.clone(), self.on_open, self.disabled);
         div()
             .debug_selector(|| "task-list".into())
             .child(list.on_activate(move |key, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("task list {id:?}: open {key}");
                 if let Some(on_open) = &on_open {
                     on_open(key, window, cx);

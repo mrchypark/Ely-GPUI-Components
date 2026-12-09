@@ -63,6 +63,7 @@ pub struct MemberList {
     selected: Option<SharedString>,
     on_select: Option<OnValue>,
     on_activate: Option<OnValue>,
+    disabled: bool,
 }
 
 impl MemberList {
@@ -78,6 +79,7 @@ impl MemberList {
             selected: None,
             on_select: None,
             on_activate: None,
+            disabled: false,
         }
     }
 
@@ -100,6 +102,11 @@ impl MemberList {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_activate = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -200,6 +207,7 @@ impl RenderOnce for MemberList {
                 list.child(
                     groups
                         .selected(self.selected)
+                        .disabled(self.disabled)
                         .on_select(select)
                         .on_activate(activate),
                 )

@@ -220,6 +220,7 @@ pub struct IframeEmbed {
     id: ElementId,
     url: SharedString,
     ratio: f32,
+    disabled: bool,
 }
 
 impl IframeEmbed {
@@ -229,7 +230,14 @@ impl IframeEmbed {
             id: id.into(),
             url: url.into(),
             ratio: checked_ratio(ratio),
+            disabled: false,
         }
+    }
+
+    /// Keeps the frame readable while disabling Open in browser.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -237,7 +245,7 @@ impl RenderOnce for IframeEmbed {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
-        let (id, url) = (self.id, self.url);
+        let (id, url, disabled) = (self.id, self.url, self.disabled);
         let opened = url.clone();
         let frame: AnyElement = framed(self.ratio, cx)
             .rounded_b(theme.radius(Radius::Lg))
@@ -273,6 +281,7 @@ impl RenderOnce for IframeEmbed {
                     .child(
                         IconButton::new((id, "open"), IconName::ExternalLink)
                             .tooltip("Open in browser")
+                            .disabled(disabled)
                             .on_click(move |_, _, cx| {
                                 log::info!("iframe embed: opened {opened}");
                                 cx.open_url(&opened)

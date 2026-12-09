@@ -35,6 +35,7 @@ pub struct CodeBlock {
     on_download: Option<Run>,
     on_run: Option<Run>,
     on_apply: Option<Run>,
+    disabled: bool,
 }
 
 impl CodeBlock {
@@ -46,11 +47,18 @@ impl CodeBlock {
             on_download: None,
             on_run: None,
             on_apply: None,
+            disabled: false,
         }
     }
 
     pub fn language(mut self, language: impl Into<SharedString>) -> Self {
         self.language = Some(language.into());
+        self
+    }
+
+    /// Keeps code readable while stopping copy, actions, and folding.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -75,6 +83,7 @@ impl RenderOnce for CodeBlock {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| false);
         let opened = *open.read(cx);
+        let disabled = self.disabled;
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let code = self.code.trim_end_matches('\n').to_string();
@@ -88,7 +97,12 @@ impl RenderOnce for CodeBlock {
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip(tip)
-                    .on_click(move |_, window, cx| run(window, cx))
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        if !disabled {
+                            run(window, cx);
+                        }
+                    })
             })
         };
         let lines = code.lines().count();
@@ -125,7 +139,9 @@ impl RenderOnce for CodeBlock {
                         "Download",
                         self.on_download,
                     ))
-                    .child(CopyButton::new((self.id.clone(), "copy"), code.clone())),
+                    .child(
+                        CopyButton::new((self.id.clone(), "copy"), code.clone()).disabled(disabled),
+                    ),
             )
             .child(
                 on_axis(div().id((self.id.clone(), "code")))
@@ -159,7 +175,11 @@ impl RenderOnce for CodeBlock {
                             )
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(disabled)
                             .on_click(move |_, _, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 toggle.update(cx, |open, cx| {
                                     *open = !*open;
                                     log::info!("code block: open {open}");

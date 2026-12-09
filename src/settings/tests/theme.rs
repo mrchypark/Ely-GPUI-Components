@@ -177,7 +177,14 @@ fn read_row(_: &mut Window, cx: &mut App, owner: Entity<Desk>) -> AnyElement {
     let apply: OnTheme = std::rc::Rc::new(move |read, _, cx| {
         say(&owner, format!("{:?} {:?}", read.name, read.mode), cx)
     });
-    importer::read_row(&read, &"mist.json".into(), &"importer".into(), apply, cx)
+    importer::read_row(
+        &read,
+        &"mist.json".into(),
+        &"importer".into(),
+        apply,
+        false,
+        cx,
+    )
 }
 
 /// The row a read theme shows: Apply, its one stop, hands the owner that theme.
@@ -224,9 +231,37 @@ fn narrow_read_row(_: &mut Window, cx: &mut App, _: Entity<Desk>) -> AnyElement 
             &"long.json".into(),
             &"importer".into(),
             apply,
+            false,
             cx,
         ))
         .into_any_element()
+}
+
+fn disabled_read_row(_: &mut Window, cx: &mut App, owner: Entity<Desk>) -> AnyElement {
+    let read = read_vscode_theme(
+        r##"{"name": "Mist", "type": "dark", "colors": {"editor.background": "#101418"}}"##,
+    )
+    .expect("a theme");
+    let apply: OnTheme =
+        std::rc::Rc::new(move |read, _, cx| say(&owner, format!("{:?}", read.name), cx));
+    importer::read_row(
+        &read,
+        &"mist.json".into(),
+        &"importer".into(),
+        apply,
+        true,
+        cx,
+    )
+}
+
+/// A disabled imported theme stays visible but cannot apply by keyboard activation.
+#[gpui::test]
+fn a_disabled_imported_theme_has_no_apply_stop_or_callback(cx: &mut TestAppContext) {
+    let (host, cx) = desk(disabled_read_row, cx);
+    tab(1, cx);
+    tap("space", cx);
+    assert!(said(&host, cx).is_empty());
+    assert!(cx.update(|window, cx| window.focused(cx)).is_none());
 }
 
 /// At 280px a long theme name gives way, and its mode badge stays inside the box.

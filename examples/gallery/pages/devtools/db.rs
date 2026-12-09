@@ -92,7 +92,7 @@ pub fn connections(window: &mut Window, cx: &mut App) -> impl IntoElement + use<
             change(&tested, cx, |desk| {
                 desk.test = Some(match connection.engine {
                     Engine::MySql => TestState::Failed("Password rejected".into()),
-                    _ => TestState::Passed(23),
+                    _ => TestState::Passed(23.0),
                 })
             })
         })

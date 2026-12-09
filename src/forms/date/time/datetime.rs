@@ -10,6 +10,7 @@ pub struct DateTimePicker {
     placeholder: SharedString,
     today: Option<Date>,
     size: ControlSize,
+    disabled: bool,
     on_change: Option<OnDateTime>,
 }
 
@@ -22,6 +23,7 @@ impl DateTimePicker {
             placeholder: SharedString::from("Pick a date and time"),
             today: None,
             size: ControlSize::default(),
+            disabled: false,
             on_change: None,
         }
     }
@@ -45,6 +47,11 @@ impl DateTimePicker {
         self
     }
 
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn on_change(
         mut self,
         handler: impl Fn(DateTime, &mut Window, &mut App) + 'static,
@@ -56,7 +63,13 @@ impl DateTimePicker {
 
 impl RenderOnce for DateTimePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (id, step, value, today) = (self.id.clone(), self.step, self.value, self.today);
+        let (id, step, value, today, disabled) = (
+            self.id.clone(),
+            self.step,
+            self.value,
+            self.today,
+            self.disabled,
+        );
         let state = dropdown(&id, window, cx);
         let scroll = window
             .use_keyed_state((id.clone(), "popup-scroll"), cx, |_, _| ScrollHandle::new())
@@ -66,7 +79,7 @@ impl RenderOnce for DateTimePicker {
             let (id, on_change) = (id.clone(), self.on_change);
             Rc::new(move |at, window, cx| {
                 log::info!("date time picker {id:?}: {at}");
-                if let Some(on_change) = &on_change {
+                if !disabled && let Some(on_change) = &on_change {
                     on_change(at, window, cx);
                 }
             })
@@ -79,7 +92,7 @@ impl RenderOnce for DateTimePicker {
                     .map(|at| format!("{} {}", show_date(at.date()), show_time(at.time())).into()),
                 placeholder: self.placeholder,
                 size: self.size,
-                disabled: false,
+                disabled,
             },
             move |close, anchor, window, cx| {
                 let day = value.map_or_else(
@@ -91,12 +104,14 @@ impl RenderOnce for DateTimePicker {
                 if let Some(value) = value {
                     calendar = calendar.selected(value.date());
                 }
+                calendar = calendar.disabled(disabled);
                 let (on_day, on_time) = (commit.clone(), commit);
                 let columns = time_columns(
                     &id,
                     time,
                     step,
                     None,
+                    disabled,
                     Rc::new(move |time, window, cx| on_time(day.to_datetime(time), window, cx)),
                     window,
                     cx,

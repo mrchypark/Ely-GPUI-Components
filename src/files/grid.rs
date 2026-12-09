@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*, relative,
     rems, transparent_black,
 };
@@ -9,7 +9,7 @@ use gpui::{
 use super::{FileIcon, OnEntry};
 use crate::{
     buttons::Button,
-    forms::OnValue,
+    forms::{A11yDisabled, OnValue},
     layout::{columns_for, seeded::use_seeded},
     lists::DirEntry,
     primitives::{FocusRing, tab_stop},
@@ -43,6 +43,7 @@ pub struct FileGrid {
     selected: Option<SharedString>,
     on_select: Option<OnValue>,
     on_open: Option<OnEntry>,
+    disabled: bool,
 }
 
 impl FileGrid {
@@ -50,11 +51,9 @@ impl FileGrid {
         let entries: Vec<DirEntry> = entries.into_iter().collect();
         for (ix, entry) in entries.iter().enumerate() {
             assert!(
-                !entries[..ix]
-                    .iter()
-                    .any(|other| other.name() == entry.name()),
+                !entries[..ix].iter().any(|other| other.key() == entry.key()),
                 "{} twice",
-                entry.name()
+                entry.key()
             );
         }
         Self {
@@ -63,20 +62,21 @@ impl FileGrid {
             selected: None,
             on_select: None,
             on_open: None,
+            disabled: false,
         }
     }
 
-    /// The entry picked, by name.
-    pub fn selected(mut self, name: impl Into<SharedString>) -> Self {
-        let name = name.into();
-        if !self.entries.iter().any(|entry| *entry.name() == name) {
-            log::error!("file grid: no entry {name}; none selected");
+    /// The entry picked, by caller key.
+    pub fn selected(mut self, key: impl Into<SharedString>) -> Self {
+        let key = key.into();
+        if !self.entries.iter().any(|entry| *entry.key() == key) {
+            log::error!("file grid: no entry {key}; none selected");
         }
-        self.selected = Some(name);
+        self.selected = Some(key);
         self
     }
 
-    /// Gets the name of the entry picked.
+    /// Gets the caller key of the entry picked.
     pub fn on_select(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -89,11 +89,18 @@ impl FileGrid {
         self.on_open = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps files visible while stopping selection, opening, and grid focus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for FileGrid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let disabled = self.disabled;
+        let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
         let cursor = use_seeded((self.id.clone(), "cursor"), self.selected, window, cx);
         let width = window.use_keyed_state((self.id.clone(), "width"), cx, |_, _| Pixels::ZERO);
         let entries: Rc<[DirEntry]> = self.entries.into();
@@ -102,7 +109,7 @@ impl RenderOnce for FileGrid {
             .read(cx)
             .value
             .as_ref()
-            .and_then(|name| entries.iter().position(|entry| entry.name() == name));
+            .and_then(|key| entries.iter().position(|entry| entry.key() == key));
         let theme = cx.theme();
         let touch = theme.touch_mode;
         let can_open = self.on_open.is_some();
@@ -119,20 +126,26 @@ impl RenderOnce for FileGrid {
                 self.on_select,
             );
             Rc::new(move |ix: usize, window: &mut Window, cx: &mut App| {
-                let name = entries[ix].name().clone();
+                if disabled {
+                    return;
+                }
+                let key = entries[ix].key().clone();
                 cursor.update(cx, |cursor, cx| {
-                    cursor.value = Some(name.clone());
+                    cursor.value = Some(key.clone());
                     cx.notify();
                 });
-                log::info!("file grid {id:?}: picked {name}");
+                log::info!("file grid {id:?}: picked {key}");
                 if let Some(on_select) = &on_select {
-                    on_select(&name, window, cx);
+                    on_select(&key, window, cx);
                 }
             })
         };
         let open = {
             let (id, entries, on_open) = (self.id.clone(), entries.clone(), self.on_open);
             Rc::new(move |ix: usize, window: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 log::info!("file grid {id:?}: open {}", entries[ix].name());
                 if let Some(on_open) = &on_open {
                     on_open(&entries[ix], window, cx);
@@ -144,7 +157,7 @@ impl RenderOnce for FileGrid {
             div().flex().justify_center().child(
                 Button::new((self.id.clone(), "open"), "Open")
                     .debug_selector(|| "file-grid-open".into())
-                    .disabled(at.is_none() || !can_open)
+                    .disabled(disabled || at.is_none() || !can_open)
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         if let Some(at) = at {
@@ -155,11 +168,15 @@ impl RenderOnce for FileGrid {
         });
         let tiles = entries.iter().enumerate().map(|(ix, entry)| {
             let (pick, open) = (pick.clone(), open.clone());
-            div()
+            let tile = div()
                 .id((self.id.clone(), format!("tile-{ix}")))
+                .role(Role::ListItem)
+                .aria_label(entry.name().clone())
+                .aria_selected(at == Some(ix))
                 .debug_selector(move || format!("file-grid-tile-{ix}"))
                 .flex_none()
                 .w(tile)
+                .when(touch, |tile| tile.max_w_full().min_w_0())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -167,9 +184,9 @@ impl RenderOnce for FileGrid {
                 .px_1()
                 .py_2()
                 .rounded(theme.radius(Radius::Md))
-                .cursor_pointer()
+                .when(!disabled, |tile| tile.cursor_pointer())
                 .when(at == Some(ix), |tile| tile.bg(colors.active))
-                .when(at != Some(ix), |tile| {
+                .when(!disabled && at != Some(ix), |tile| {
                     tile.hover(|style| style.bg(colors.hover))
                 })
                 .child(FileIcon::entry(entry).size(IconSize::Xxl))
@@ -182,14 +199,31 @@ impl RenderOnce for FileGrid {
                         .text_size(theme.text_size(TextSize::Sm))
                         .line_height(relative(LEADING))
                         .text_color(colors.fg)
-                        .child(MiddleEllipsis::new(entry.name().clone())),
+                        .child(if touch {
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_center()
+                                .child(entry.name().clone())
+                                .into_any_element()
+                        } else {
+                            MiddleEllipsis::new(entry.name().clone()).into_any_element()
+                        }),
                 )
-                .on_click(move |event, window, cx| {
-                    pick(ix, window, cx);
-                    if !touch && event.click_count() == 2 {
-                        open(ix, window, cx);
-                    }
-                })
+                .when(!disabled, move |tile| {
+                    tile.on_click(move |event, window, cx| {
+                        pick(ix, window, cx);
+                        if !touch && event.click_count() == 2 {
+                            open(ix, window, cx);
+                        }
+                    })
+                });
+            if disabled {
+                A11yDisabled::new(tile).into_any_element()
+            } else {
+                tile.into_any_element()
+            }
         });
         let tiles: Vec<_> = tiles.collect();
         let measured = width.clone();
@@ -203,7 +237,9 @@ impl RenderOnce for FileGrid {
             .rounded(theme.radius(Radius::Md))
             .border_1()
             .border_color(transparent_black())
-            .track_focus(&focus)
+            .role(Role::List)
+            .aria_label("Files")
+            .when(!disabled, |grid| grid.track_focus(&focus))
             .focus_ring(cx)
             .child(
                 canvas(
@@ -225,6 +261,9 @@ impl RenderOnce for FileGrid {
             )
             .children(tiles)
             .on_key_down(move |event, window, cx| {
+                if disabled {
+                    return;
+                }
                 let held = &event.keystroke.modifiers;
                 if held.platform || held.control {
                     return;
@@ -248,7 +287,12 @@ impl RenderOnce for FileGrid {
                     pick(to, window, cx);
                 }
             });
-        if let Some(open_button) = open_button {
+        let grid = if disabled {
+            A11yDisabled::new(grid).into_any_element()
+        } else {
+            grid.into_any_element()
+        };
+        let body = if let Some(open_button) = open_button {
             div()
                 .flex()
                 .flex_col()
@@ -258,6 +302,11 @@ impl RenderOnce for FileGrid {
                 .into_any_element()
         } else {
             grid.into_any_element()
+        };
+        if disabled {
+            A11yDisabled::new(body).into_any_element()
+        } else {
+            body
         }
     }
 }

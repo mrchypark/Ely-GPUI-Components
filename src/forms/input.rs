@@ -8,6 +8,7 @@ use crate::{
     buttons::IconButton,
     primitives::{Icon, IconName},
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
+    typography::Ellipsis,
 };
 
 /// A text field's frame: border, focus, and room for things before and after.
@@ -20,6 +21,7 @@ pub struct Input {
     clearable: bool,
     invalid: bool,
     least: Option<SharedString>,
+    unfocused_preview: Option<SharedString>,
     reveal: bool,
     secure: bool,
 }
@@ -34,6 +36,7 @@ impl Input {
             clearable: false,
             invalid: false,
             least: None,
+            unfocused_preview: None,
             reveal: true,
             secure: false,
         }
@@ -57,6 +60,12 @@ impl Input {
     /// Holds room to show `text` whole.
     pub fn least(mut self, text: impl Into<SharedString>) -> Self {
         self.least = Some(text.into());
+        self
+    }
+
+    /// Paints `text` as a static, elided value until this input receives focus.
+    pub(crate) fn unfocused_preview(mut self, text: impl Into<SharedString>) -> Self {
+        self.unfocused_preview = Some(text.into());
         self
     }
 
@@ -127,10 +136,46 @@ impl RenderOnce for Input {
         };
         let (state, clear_id) = (self.state.clone(), self.state.entity_id());
         let text = state.clone();
+        let preview = self
+            .unfocused_preview
+            .or_else(|| {
+                (!focused && !input.is_empty() && !input.is_multi_line())
+                    .then(|| SharedString::from(input.display_text()))
+            })
+            .filter(|_| !focused);
         let focus_state = self.state.clone();
         let disabled_state = self.state.clone();
+        let text_slot = div()
+            .debug_selector(|| "input-text".into())
+            .flex_1()
+            .min_w_0();
+        let text_slot = if let Some(preview) = preview {
+            text_slot
+                .relative()
+                // The entity stays laid out, focused, and exposed to assistive technology.
+                .child(div().opacity(0.0).child(text))
+                // Ellipsis paints through a canvas with anonymous text and no mouse listener.
+                .child(
+                    div()
+                        .debug_selector(|| "input-unfocused-preview".into())
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .items_center()
+                        .min_w_0()
+                        .child(Ellipsis::new(preview)),
+                )
+        } else {
+            text_slot.child(text)
+        };
         let content = div()
             .debug_selector(|| "input-root".into())
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .gap_2()
             .px(theme.control_padding(self.size))
@@ -173,16 +218,13 @@ impl RenderOnce for Input {
             })
             .children(self.prefix)
             .child(
-                div()
-                    .debug_selector(|| "input-text".into())
-                    .flex_1()
-                    .min_w_0()
-                    .child(text)
+                text_slot
                     // A strut keeps the frame's inset to type in.
                     .child(
                         div()
                             .px(theme.control_padding(self.size))
                             .border_x_1()
+                            .min_w_0()
                             .h_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -294,169 +336,5 @@ impl RenderOnce for PasswordInput {
 }
 
 #[cfg(all(test, feature = "test-support"))]
-mod password_tests {
-    use gpui::{
-        AppContext as _, Context, Entity, InteractiveElement, IntoElement, Modifiers,
-        ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point, px,
-    };
-
-    use super::{Input, PasswordInput, TextInput};
-    use crate::{forms::bind_keys, theme::Theme};
-
-    #[derive(Clone, Copy)]
-    enum Mode {
-        Password,
-        Hidden,
-        Plain,
-    }
-
-    struct Password {
-        input: Entity<TextInput>,
-        mode: Mode,
-    }
-
-    impl Render for Password {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            match self.mode {
-                Mode::Password => div()
-                    .child(PasswordInput::new(&self.input))
-                    .into_any_element(),
-                Mode::Hidden => div()
-                    .debug_selector(|| "password-hidden".into())
-                    .into_any_element(),
-                Mode::Plain => div().child(Input::new(&self.input)).into_any_element(),
-            }
-        }
-    }
-
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    fn ordinary_text_state_becomes_secure_on_first_password_render(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Theme::init(cx);
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| Password {
-            input: cx.new(|cx| TextInput::new(window, cx)),
-            mode: Mode::Password,
-        });
-        let input = view.read_with(cx, |view, _| view.input.clone());
-        cx.update(|window, _| window.activate_window());
-        draw(cx);
-
-        assert!(input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-
-        let eye = cx
-            .debug_bounds("password-visibility")
-            .expect("password eye");
-        cx.simulate_click(eye.center(), Modifiers::none());
-        assert!(!input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-
-        view.update(cx, |view, cx| {
-            view.mode = Mode::Hidden;
-            cx.notify();
-        });
-        draw(cx);
-        view.update(cx, |view, cx| {
-            view.mode = Mode::Password;
-            cx.notify();
-        });
-        draw(cx);
-        assert!(input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-
-        view.update(cx, |view, cx| {
-            view.mode = Mode::Plain;
-            cx.notify();
-        });
-        draw(cx);
-        assert!(!input.read_with(cx, |input, _| input.is_masked()));
-        assert!(!input.read_with(cx, |input, _| input.is_secure()));
-    }
-
-    #[gpui::test]
-    fn explicit_masked_state_survives_plain_input_render(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Theme::init(cx);
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| Password {
-            input: cx.new(|cx| TextInput::new(window, cx).masked()),
-            mode: Mode::Password,
-        });
-        let input = view.read_with(cx, |view, _| view.input.clone());
-        draw(cx);
-
-        assert!(input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-        view.update(cx, |view, cx| {
-            view.mode = Mode::Plain;
-            cx.notify();
-        });
-        draw(cx);
-        assert!(input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-    }
-
-    #[gpui::test]
-    fn explicitly_set_masked_state_survives_password_and_plain_roles(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Theme::init(cx);
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let input = cx.new(|cx| TextInput::new(window, cx));
-            input.update(cx, |input, cx| input.set_masked(true, cx));
-            Password {
-                input,
-                mode: Mode::Password,
-            }
-        });
-        let input = view.read_with(cx, |view, _| view.input.clone());
-        draw(cx);
-        view.update(cx, |view, cx| {
-            view.mode = Mode::Plain;
-            cx.notify();
-        });
-        draw(cx);
-
-        assert!(input.read_with(cx, |input, _| input.is_masked()));
-        assert!(input.read_with(cx, |input, _| input.is_secure()));
-    }
-
-    #[test]
-    fn frame_tap_requests_keyboard_only_for_an_enabled_focused_field() {
-        assert!(super::should_request_keyboard(true, false, false));
-        assert!(!super::should_request_keyboard(false, false, false));
-        assert!(!super::should_request_keyboard(true, true, false));
-        assert!(!super::should_request_keyboard(true, false, true));
-    }
-
-    #[gpui::test]
-    fn padding_tap_reopens_an_already_focused_field(cx: &mut TestAppContext) {
-        cx.update(Theme::init);
-        let (view, cx) = cx.add_window_view(|window, cx| Password {
-            input: cx.new(|cx| TextInput::new(window, cx)),
-            mode: Mode::Plain,
-        });
-        let input = view.read_with(cx, |view, _| view.input.clone());
-        draw(cx);
-        let root = cx.debug_bounds("input-root").expect("input frame");
-        cx.simulate_click(root.center(), Modifiers::none());
-        cx.update(|window, _| window.dismiss_virtual_keyboard());
-        cx.simulate_click(
-            point(root.left() + px(1.), root.center().y),
-            Modifiers::none(),
-        );
-        assert!(cx.update(|window, cx| input.read(cx).focus().is_focused(window)));
-    }
-}
+#[path = "input_tests.rs"]
+mod password_tests;

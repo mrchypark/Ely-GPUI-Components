@@ -75,6 +75,7 @@ pub struct BrowserPreview {
     ratio: f32,
     loading: bool,
     on_show: Option<Pick>,
+    fallback: Option<AnyElement>,
 }
 
 impl BrowserPreview {
@@ -86,8 +87,8 @@ impl BrowserPreview {
         shown: usize,
     ) -> Self {
         let frames: Vec<SharedString> = frames.into_iter().map(Into::into).collect();
-        let held = shown < frames.len();
-        if !held {
+        let held = !frames.is_empty() && shown < frames.len();
+        if !frames.is_empty() && !held {
             log::error!(
                 "browser preview: frame {shown} of {}; none shown",
                 frames.len()
@@ -101,6 +102,7 @@ impl BrowserPreview {
             ratio: FRAME,
             loading: false,
             on_show: None,
+            fallback: None,
         }
     }
 
@@ -112,6 +114,12 @@ impl BrowserPreview {
 
     pub fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    /// Content to show in the browser frame when the host has no screenshots.
+    pub fn fallback(mut self, content: impl IntoElement) -> Self {
+        self.fallback = Some(content.into_any_element());
         self
     }
 
@@ -158,6 +166,7 @@ impl RenderOnce for BrowserPreview {
         let colors = theme.colors.clone();
         let thumb = theme.avatar_size(AvatarSize::Lg);
         let shown = self.shown;
+        let fallback = self.fallback;
         let strip = (self.frames.len() > 1).then(|| {
             on_axis(div().id((self.id.clone(), "strip")))
                 .track_scroll(&scroll)
@@ -171,6 +180,7 @@ impl RenderOnce for BrowserPreview {
                     let show = self.on_show.clone();
                     let mut tile = div()
                         .id((self.id.clone(), format!("frame-{ix}")))
+                        .debug_selector(move || format!("preview-thumbnail-{ix}"))
                         .relative()
                         .flex_none()
                         .h(thumb)
@@ -204,23 +214,36 @@ impl RenderOnce for BrowserPreview {
                     strip.child(revealer(&scroll, ix, done))
                 })
         });
+        let content = shown
+            .map(|shown| {
+                let image =
+                    Image::new((self.id.clone(), "frame"), source(&self.frames[shown])).size_full();
+                if strip.is_none() {
+                    image.rounded_b(theme.radius(Radius::Lg)).into_any_element()
+                } else {
+                    image.into_any_element()
+                }
+            })
+            .or_else(|| {
+                fallback.map(|fallback| {
+                    div()
+                        .debug_selector(|| "browser-preview-fallback-content".into())
+                        .child(fallback)
+                        .into_any_element()
+                })
+            });
         card(cx)
             .child(address_bar(&self.id, self.url, self.loading, None, cx))
             .child(
                 framed(self.ratio, cx)
+                    .debug_selector(move || match shown {
+                        Some(ix) => format!("preview-shown-{ix}"),
+                        None => "preview-fallback".into(),
+                    })
                     .when(strip.is_none(), |frame| {
                         frame.rounded_b(theme.radius(Radius::Lg))
                     })
-                    .children(shown.map(|shown| {
-                        let image =
-                            Image::new((self.id.clone(), "frame"), source(&self.frames[shown]))
-                                .size_full();
-                        if strip.is_none() {
-                            image.rounded_b(theme.radius(Radius::Lg))
-                        } else {
-                            image
-                        }
-                    })),
+                    .children(content),
             )
             .children(strip)
     }

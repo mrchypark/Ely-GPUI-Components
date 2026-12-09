@@ -56,6 +56,7 @@ pub struct MapView {
     pub(crate) on_viewport: Option<OnMapViewport>,
     overlay: Option<OverlayBuilder>,
     interactive: bool,
+    disabled: bool,
 }
 
 impl MapView {
@@ -74,6 +75,7 @@ impl MapView {
             on_viewport: None,
             overlay: None,
             interactive: true,
+            disabled: false,
         }
     }
 
@@ -164,6 +166,12 @@ impl MapView {
         self.interactive = enabled;
         self
     }
+
+    /// Shows the map but prevents its pan, zoom, focus, and zoom-control actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 fn sized(bounds: Bounds<Pixels>) -> (f32, f32) {
@@ -181,7 +189,7 @@ impl RenderOnce for MapView {
         let local = use_seeded((id.clone(), "view"), self.viewport, window, cx);
         let stage: Entity<Stage> =
             window.use_keyed_state((id.clone(), "stage"), cx, |_, _| Stage::default());
-        let focus = tab_stop((id.clone(), "focus").into(), true, window, cx);
+        let focus = tab_stop((id.clone(), "focus").into(), !self.disabled, window, cx);
         let view = local.read(cx).value;
         let size = sized(stage.read(cx).bounds);
         let tile = f32::from(cx.theme().maps().tile);
@@ -216,7 +224,8 @@ impl RenderOnce for MapView {
                 .collect(),
             None => Vec::new(),
         };
-        let interactive = self.interactive;
+        let interactive = self.interactive && !self.disabled;
+        let disabled = self.disabled;
         let bounds = stage.read(cx).bounds;
         let overlay_el = self.overlay.as_ref().map(|builder| {
             div()
@@ -271,7 +280,7 @@ impl RenderOnce for MapView {
             IconButton::new((id.clone(), key), icon)
                 .variant(ButtonVariant::Secondary)
                 .tooltip(words)
-                .disabled(spent)
+                .disabled(disabled || spent)
                 .on_click(move |_, window, cx| {
                     let (view, size) = now(cx);
                     set(

@@ -60,6 +60,7 @@ pub struct HelpPanel {
     articles: Vec<HelpArticle>,
     search: Entity<TextInput>,
     open: Option<SharedString>,
+    disabled: Option<bool>,
     on_open: OnOpen,
     on_close: Option<Run>,
     on_contact: Option<Run>,
@@ -86,6 +87,7 @@ impl HelpPanel {
             articles,
             search: search.clone(),
             open,
+            disabled: None,
             on_open: Rc::new(on_open),
             on_close: None,
             on_contact: None,
@@ -96,6 +98,12 @@ impl HelpPanel {
     /// Shows a close button.
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(handler));
+        self
+    }
+
+    /// Sets disabled state for the panel and its shared search field (otherwise owner-controlled).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
         self
     }
 
@@ -121,6 +129,7 @@ fn foot_button(
     run: Run,
 ) -> Button {
     Button::new((id.clone(), key), label)
+        .debug_selector(move || format!("help-{key}"))
         .variant(ButtonVariant::Ghost)
         .size(ControlSize::Sm)
         .icon(icon)
@@ -133,6 +142,11 @@ fn foot_button(
 impl RenderOnce for HelpPanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        if let Some(disabled) = self.disabled {
+            self.search
+                .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
+        let disabled = self.search.read(cx).is_disabled();
         let on_open = self.on_open;
         let back_focus = tab_stop((id.clone(), "back").into(), true, window, cx);
         let back_handle = back_focus.clone();
@@ -147,9 +161,11 @@ impl RenderOnce for HelpPanel {
         let theme = cx.theme();
         let close = self.on_close.map(|run| {
             IconButton::new((id.clone(), "close"), IconName::X)
+                .debug_selector(|| "help-close".into())
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip("Close help")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| run(window, cx))
         });
         let head = div()
@@ -178,10 +194,12 @@ impl RenderOnce for HelpPanel {
                     .child(
                         div().flex().child(
                             Button::new((id.clone(), "back"), "All articles")
+                                .debug_selector(|| "help-back".into())
                                 .variant(ButtonVariant::Ghost)
                                 .size(ControlSize::Sm)
                                 .icon(IconName::ChevronLeft)
                                 .focus_handle(&back_handle)
+                                .disabled(disabled)
                                 .on_click(move |_, window, cx| back(None, window, cx)),
                         ),
                     )
@@ -201,12 +219,17 @@ impl RenderOnce for HelpPanel {
                             article.body.clone(),
                         )
                         .text_size(TextSize::Sm)
-                        .on_link(move |url, window, cx| match link(url) {
-                            Link::Article(key) => {
-                                log::info!("help panel: link to {key}");
-                                follow(Some(&key.to_string().into()), window, cx)
+                        .on_link(move |url, window, cx| {
+                            if disabled {
+                                return;
                             }
-                            Link::Web(url) => cx.open_url(url),
+                            match link(url) {
+                                Link::Article(key) => {
+                                    log::info!("help panel: link to {key}");
+                                    follow(Some(&key.to_string().into()), window, cx)
+                                }
+                                Link::Web(url) => cx.open_url(url),
+                            }
                         }),
                     );
                 on_axis(
@@ -250,6 +273,9 @@ impl RenderOnce for HelpPanel {
                     )
                     .children((!none).then(|| {
                         list.on_activate(move |key, window, cx| {
+                            if disabled {
+                                return;
+                            }
                             log::info!("help panel: open {key}");
                             on_open(Some(key), window, cx)
                         })
@@ -271,6 +297,7 @@ impl RenderOnce for HelpPanel {
                 IconName::MessageSquare,
                 run,
             )
+            .disabled(disabled)
         });
         let shortcuts = self.on_shortcuts.map(|run| {
             foot_button(
@@ -280,6 +307,7 @@ impl RenderOnce for HelpPanel {
                 IconName::Keyboard,
                 run,
             )
+            .disabled(disabled)
         });
         let foot = (contact.is_some() || shortcuts.is_some()).then(|| {
             div()

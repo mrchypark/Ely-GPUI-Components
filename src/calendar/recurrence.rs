@@ -57,6 +57,7 @@ pub struct RecurrenceEditor {
     id: ElementId,
     first: Date,
     value: Option<Recurrence>,
+    disabled: bool,
     on_change: Option<OnRecurrence>,
 }
 
@@ -67,6 +68,7 @@ impl RecurrenceEditor {
             id: id.into(),
             first,
             value,
+            disabled: false,
             on_change: None,
         }
     }
@@ -79,20 +81,26 @@ impl RecurrenceEditor {
         self.on_change = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for RecurrenceEditor {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let set: OnRecurrence = {
-            let (id, on_change) = (self.id.clone(), self.on_change);
+            let (id, on_change, disabled) = (self.id.clone(), self.on_change, self.disabled);
             Rc::new(move |next, window, cx| {
                 log::info!("recurrence editor {id:?}: {next:?}");
-                if let Some(on_change) = &on_change {
+                if !disabled && let Some(on_change) = &on_change {
                     on_change(next, window, cx);
                 }
             })
         };
         let rule = self.value.clone();
+        let disabled = self.disabled;
         let choices = FREQUENCIES.map(|(key, label, _)| Choice::new(key, label));
         let pick = {
             let (set, rule) = (set.clone(), rule.clone());
@@ -114,6 +122,7 @@ impl RenderOnce for RecurrenceEditor {
         let theme = cx.theme();
         let frequency = Select::new((self.id.clone(), "frequency"), choices)
             .selected(frequency_key(rule.as_ref().map(|rule| rule.frequency)))
+            .disabled(disabled)
             .on_change(pick);
         let Some(rule) = rule else {
             return div().child(frequency);
@@ -133,6 +142,7 @@ impl RenderOnce for RecurrenceEditor {
             NumberInput::new((self.id.clone(), "interval"), f64::from(rule.interval))
                 .range(1.0, 99.0)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |value, window, cx| {
                     let interval = value as u16;
                     set(
@@ -153,7 +163,10 @@ impl RenderOnce for RecurrenceEditor {
             };
             ChoiceChips::new(
                 (self.id.clone(), "weekdays"),
-                WEEKDAYS.map(|(key, label, _)| Choice::new(key, label)),
+                WEEKDAYS.map(|(key, label, _)| {
+                    let choice = Choice::new(key, label);
+                    if disabled { choice.disabled() } else { choice }
+                }),
             )
             .multiple()
             .selected(on)
@@ -183,9 +196,21 @@ impl RenderOnce for RecurrenceEditor {
             RadioGroup::new(
                 (self.id.clone(), "ends"),
                 [
-                    Choice::new("never", "Never"),
-                    Choice::new("on", "On a day"),
-                    Choice::new("after", "After a number of times"),
+                    if disabled {
+                        Choice::new("never", "Never").disabled()
+                    } else {
+                        Choice::new("never", "Never")
+                    },
+                    if disabled {
+                        Choice::new("on", "On a day").disabled()
+                    } else {
+                        Choice::new("on", "On a day")
+                    },
+                    if disabled {
+                        Choice::new("after", "After a number of times").disabled()
+                    } else {
+                        Choice::new("after", "After a number of times")
+                    },
                 ],
             )
             .selected(key)
@@ -216,6 +241,7 @@ impl RenderOnce for RecurrenceEditor {
                 let (set, rule) = (set.clone(), rule.clone());
                 Some(
                     DatePicker::new((self.id.clone(), "until"), Some(last))
+                        .disabled(disabled)
                         .on_change(move |last, window, cx| {
                             let ends = Ends::On(last);
                             set(
@@ -236,6 +262,7 @@ impl RenderOnce for RecurrenceEditor {
                     NumberInput::new((self.id.clone(), "count"), f64::from(count))
                         .range(1.0, 999.0)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_change(move |value, window, cx| {
                             let ends = Ends::After(value as u16);
                             set(

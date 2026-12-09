@@ -50,8 +50,8 @@ pub fn editor(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                     });
                     set(&saving, Some(format!("Saved {}.", draft.title).into()), cx)
                 })
-                .on_cancel(move |_, cx| set(&cancelling, Some("Left as it was.".into()), cx))
-                .on_delete(move |_, cx| {
+                .on_cancel(move |_, _, cx| set(&cancelling, Some("Left as it was.".into()), cx))
+                .on_delete(move |_, _, cx| {
                     change(&dropped, cx, |events| {
                         events.retain(|event| event.key.as_ref() != "review")
                     });

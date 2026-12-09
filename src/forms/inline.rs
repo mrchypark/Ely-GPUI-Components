@@ -6,7 +6,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-use super::{Input, InputEvent, TextInput};
+use super::{A11yDisabled, Input, InputEvent, TextInput};
 use crate::{
     buttons::Button,
     primitives::{FocusRing, Icon, IconName, tab_stop},
@@ -110,6 +110,7 @@ pub struct InlineEdit {
     value: SharedString,
     placeholder: SharedString,
     on_commit: Option<OnCommit>,
+    disabled: bool,
 }
 
 impl InlineEdit {
@@ -119,6 +120,7 @@ impl InlineEdit {
             value: value.into(),
             placeholder: "Empty".into(),
             on_commit: None,
+            disabled: false,
         }
     }
 
@@ -134,13 +136,32 @@ impl InlineEdit {
         self.on_commit = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the text visible without allowing an edit to begin or finish.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for InlineEdit {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Editing::default());
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
-        state.update(cx, |editing, _| editing.on_commit = self.on_commit.clone());
+        let disabled = self.disabled;
+        let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
+        let editing_focused = state
+            .read(cx)
+            .field()
+            .is_some_and(|field| field.read(cx).focus().is_focused(window));
+        state.update(cx, |editing, cx| {
+            editing.on_commit = (!disabled).then_some(self.on_commit.clone()).flatten();
+            if disabled && editing.field.is_some() {
+                editing.finish(true, window, cx);
+            }
+        });
+        if disabled && (focus.is_focused(window) || editing_focused) {
+            window.blur(cx);
+        }
         let touch = cx.theme().touch_mode;
         if let Some(field) = state.read(cx).field() {
             let (escape, enter) = (state.clone(), state.clone());
@@ -193,7 +214,7 @@ impl RenderOnce for InlineEdit {
             } else {
                 self.value
             }));
-        div()
+        let opener = div()
             .id(self.id)
             .debug_selector(|| "inline-edit-opener".into())
             .group(group.clone())
@@ -206,16 +227,22 @@ impl RenderOnce for InlineEdit {
             .rounded(theme.radius(Radius::Md))
             .border_1()
             .border_color(gpui::transparent_black())
-            .track_focus(&focus)
-            .focus_ring(cx)
-            .cursor_text()
-            .hover(|style| style.bg(colors.hover))
+            .when(!disabled, |opener| {
+                opener
+                    .track_focus(&focus)
+                    .focus_ring(cx)
+                    .cursor_text()
+                    .hover(|style| style.bg(colors.hover))
+            })
             .text_color(if empty { colors.fg_subtle } else { colors.fg })
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, window, cx| {
-                log::info!("inline edit: editing");
-                start.update(cx, |editing, _| editing.returning(back.clone()));
-                Editing::begin(&start, value.to_string(), window, cx);
+            .when(!disabled, |opener| {
+                opener
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(move |_, window, cx| {
+                        log::info!("inline edit: editing");
+                        start.update(cx, |editing, _| editing.returning(back.clone()));
+                        Editing::begin(&start, value.to_string(), window, cx);
+                    })
             })
             .child(label)
             .child(
@@ -238,8 +265,12 @@ impl RenderOnce for InlineEdit {
                             .size(IconSize::Xs)
                             .color(colors.fg_subtle),
                     ),
-            )
-            .into_any_element()
+            );
+        if disabled {
+            A11yDisabled::new(opener).into_any_element()
+        } else {
+            opener.into_any_element()
+        }
     }
 }
 

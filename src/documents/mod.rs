@@ -65,13 +65,27 @@ pub(super) fn sidebar_split(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let compact = theme.touch_mode && window.viewport_size().width < theme.touch_compact_width();
-    let border = theme.colors.border;
     let side_width = theme.sidebar_width(false);
+    let compact = theme.touch_mode
+        && (window.viewport_size().width < theme.touch_compact_width()
+            || side_width.to_pixels(window.rem_size()) * 2. > window.viewport_size().width);
+    let border = theme.colors.border;
+    let compact_share = if theme
+        .control_height(crate::theme::ControlSize::Md)
+        .to_pixels(window.rem_size())
+        > gpui::rems(3.0).to_pixels(window.rem_size())
+    {
+        0.75
+    } else {
+        0.5
+    };
     let side = side.map(|inner| {
         let panel = div().flex().flex_col().overflow_hidden();
         let panel = if compact {
-            panel.w_full().flex_none().max_h(side_width)
+            panel
+                .w_full()
+                .flex_none()
+                .max_h(gpui::relative(compact_share))
         } else {
             panel.flex_none().w(side_width).h_full()
         };

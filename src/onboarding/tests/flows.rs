@@ -1,4 +1,6 @@
 mod bounds;
+#[path = "onboarding_disabled_behavior.rs"]
+mod onboarding_disabled_behavior;
 
 use gpui::{AnyElement, Entity, IntoElement, ParentElement, TestAppContext, div, px};
 
@@ -40,12 +42,14 @@ fn wizard(bench: &Bench, owner: Entity<Bench>) -> AnyElement {
 #[gpui::test]
 fn a_step_past_the_last_shows_none(cx: &mut TestAppContext) {
     let (host, cx) = bench(wizard, cx);
-    host.update(cx, |bench, cx| {
-        bench.step = 9;
-        cx.notify();
-    });
-    settle(cx);
-    assert!(cx.debug_bounds("onboarding-No step of 3").is_some());
+    for step in [3, 9, usize::MAX] {
+        host.update(cx, |bench, cx| {
+            bench.step = step;
+            cx.notify();
+        });
+        settle(cx);
+        assert!(cx.debug_bounds("onboarding-No step of 3").is_some());
+    }
 }
 
 /// Stops: Skip, then Next on the first step; Skip, Back, then Next or Finish after it.

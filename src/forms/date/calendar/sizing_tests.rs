@@ -78,10 +78,14 @@ fn desktop_calendar_keeps_its_fixed_width(cx: &mut TestAppContext) {
     });
     cx.simulate_resize(size(px(600.), px(844.)));
     cx.run_until_parked();
-    let wide = cx.debug_bounds("calendar-day-2026-09-10").unwrap();
+    let wide = cx
+        .debug_bounds("calendar-selected")
+        .expect("selected September 10 cell");
     cx.simulate_resize(size(px(320.), px(844.)));
     cx.run_until_parked();
-    let narrow = cx.debug_bounds("calendar-day-2026-09-10").unwrap();
+    let narrow = cx
+        .debug_bounds("calendar-selected")
+        .expect("selected cell after resizing");
     assert_eq!(wide.size, narrow.size);
 }
 

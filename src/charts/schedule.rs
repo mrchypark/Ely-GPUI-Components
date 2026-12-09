@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     theme::{ActiveTheme, Density, Radius, TextSize},
-    typography::format,
+    typography::{format, text_width},
 };
 
 /// A task on a schedule: its name, first and last day, how much is done, and the tasks it waits for.
@@ -144,6 +144,7 @@ impl RenderOnce for GanttChart {
         let theme = cx.theme();
         let (colors, sizes, rem) = (theme.colors.clone(), theme.chart(), window.rem_size());
         let pixels = |length: gpui::Rems| f32::from(length.to_pixels(rem));
+        let width = f32::from(bounds.size.width).min(f32::from(window.viewport_size().width));
         let count = self.tasks.len();
         let first = self.tasks.iter().map(|task| task.start).min();
         let last = self.tasks.iter().map(|task| task.end).max();
@@ -151,12 +152,12 @@ impl RenderOnce for GanttChart {
             .zip(last)
             .map_or(1, |(first, last)| days(first, last) + 1);
         let (names, axis, row, inset) = (
-            pixels(theme.label_width()),
+            pixels(theme.label_width()).min(width * 0.4),
             pixels(sizes.foot),
             pixels(theme.table_row(Density::Compact)),
             pixels(sizes.inset),
         );
-        let day = (f32::from(bounds.size.width) - names - inset).max(0.0) / span as f32;
+        let day = (width - names - inset).max(0.0) / span as f32;
         let x_of = move |offset: i32| names + day * offset as f32;
         let bars: Vec<Rect> = self
             .tasks
@@ -181,18 +182,34 @@ impl RenderOnce for GanttChart {
                 .child(content)
         };
         let ticks = first.map_or_else(Vec::new, |first| marks(first, span));
+        let label_size = theme.text_size(TextSize::Xs).to_pixels(rem);
+        let label_padding = f32::from(rem) * 0.25;
+        let label_gap = f32::from(rem) * 0.5;
+        let label_right = width - inset;
+        let mut previous_right = names - label_gap;
         let tick_labels: Vec<Div> = ticks
             .iter()
-            .map(|(offset, label)| {
-                div()
-                    .absolute()
-                    .left(Pixels::from(x_of(*offset)))
-                    .top_0()
-                    .h(Pixels::from(axis))
-                    .flex()
-                    .items_center()
-                    .pl_1()
-                    .child(text(label.clone(), colors.fg_subtle))
+            .enumerate()
+            .filter_map(|(index, (offset, label))| {
+                let width = f32::from(text_width(label, label_size, window)) + label_padding;
+                let left = x_of(*offset).min(label_right - width);
+                if left < previous_right + label_gap || left + width > label_right {
+                    return None;
+                }
+                previous_right = left + width;
+                Some(
+                    div()
+                        .debug_selector(move || format!("gantt-tick-{index}"))
+                        .absolute()
+                        .left(Pixels::from(left))
+                        .w(Pixels::from(width))
+                        .top_0()
+                        .h(Pixels::from(axis))
+                        .flex()
+                        .items_center()
+                        .pl_1()
+                        .child(text(label.clone(), colors.fg_subtle)),
+                )
             })
             .collect();
         let name_labels: Vec<Div> = self
@@ -241,12 +258,8 @@ impl RenderOnce for GanttChart {
                     "Done",
                     format::percent(f64::from(task.done), 0, false),
                 );
-            let x = (bar.x + bar.w).min(f32::from(bounds.size.width));
-            anchored(
-                (x, bar.y + bar.h / 2.0),
-                x > f32::from(bounds.size.width) * 0.6,
-                card,
-            )
+            let x = (bar.x + bar.w).min(width);
+            anchored((x, bar.y + bar.h / 2.0), x > width * 0.6, card)
         });
         let links: Vec<(Rect, Rect)> = self
             .tasks
@@ -263,7 +276,7 @@ impl RenderOnce for GanttChart {
             colors.clone(),
         );
         let (width, grid) = (
-            f32::from(bounds.size.width),
+            width,
             ticks
                 .iter()
                 .map(|(offset, _)| x_of(*offset))

@@ -1,9 +1,10 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{AnyElement, IntoElement, Modifiers, TestAppContext, VisualTestContext, point, px};
+use serde_json::Value;
 
 use super::{at_root, press, settle, shown, stage};
-use crate::misc::{Answer, Flashcards, Poll, Question, Quiz, QuizQuestion, Survey};
+use crate::misc::{Answer, Flashcards, IframeEmbed, Poll, Question, Quiz, QuizQuestion, Survey};
 
 thread_local! {
     static VOTED: Cell<Option<usize>> = const { Cell::new(None) };
@@ -223,6 +224,18 @@ fn cards() -> AnyElement {
     Flashcards::new("cards", [("A", "a"), ("B", "b"), ("C", "c")]).into_any_element()
 }
 
+fn disabled_cards() -> AnyElement {
+    Flashcards::new("disabled-cards", [("A", "a"), ("B", "b")])
+        .disabled(true)
+        .into_any_element()
+}
+
+fn disabled_iframe() -> AnyElement {
+    IframeEmbed::new("disabled-iframe", "https://example.com", 16.0 / 9.0)
+        .disabled(true)
+        .into_any_element()
+}
+
 /// A press turns the card; Next and Previous go round the deck, and each card they reach shows its front.
 #[gpui::test]
 fn flashcards_turn_and_go_round(cx: &mut TestAppContext) {
@@ -253,5 +266,78 @@ fn flashcards_turn_and_go_round(cx: &mut TestAppContext) {
     assert!(
         shown("flashcard-back-c", cx),
         "Previous went round from the first card to the last"
+    );
+}
+
+#[gpui::test]
+fn disabled_flashcards_keep_the_visible_card_inert_and_semantically_disabled(
+    cx: &mut TestAppContext,
+) {
+    let (_, cx) = stage(disabled_cards, cx);
+    assert!(shown("flashcard-front-A", cx));
+    click("flashcard-face", cx);
+    click("flashcard-next", cx);
+    assert!(
+        shown("flashcard-front-A", cx)
+            && !shown("flashcard-back-a", cx)
+            && !shown("flashcard-front-B", cx),
+        "pointer attempts must not flip or navigate disabled flashcards"
+    );
+    press("tab", cx);
+    press("enter", cx);
+    assert!(shown("flashcard-front-A", cx), "keyboard must remain inert");
+
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("accessibility tree")),
+    )
+    .expect("accessibility tree JSON");
+    let controls: Vec<_> = tree["nodes"]
+        .as_object()
+        .expect("a11y nodes")
+        .values()
+        .filter(|node| {
+            matches!(
+                node["aria"]["label"].as_str(),
+                Some("Flip card" | "Previous card" | "Next card")
+            )
+        })
+        .collect();
+    assert_eq!(
+        controls.len(),
+        3,
+        "disabled controls remain visible: {tree}"
+    );
+    assert!(
+        controls.iter().all(|node| {
+            !node["aria"]["on_action"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|action| action == "Click" || action == "Focus")
+        }),
+        "disabled flashcard semantics: {controls:?}"
+    );
+}
+
+#[gpui::test]
+fn disabled_iframe_keeps_open_in_browser_visible_but_non_actionable(cx: &mut TestAppContext) {
+    let (_, cx) = stage(disabled_iframe, cx);
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("accessibility tree")),
+    )
+    .expect("accessibility tree JSON");
+    let open = tree["nodes"]
+        .as_object()
+        .expect("a11y nodes")
+        .values()
+        .find(|node| node["aria"]["label"] == "Open in browser")
+        .expect("Open in browser remains visible");
+    assert!(
+        !open["aria"]["on_action"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|action| action == "Click" || action == "Focus"),
+        "disabled iframe action has no Click or Focus"
     );
 }

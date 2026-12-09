@@ -8,13 +8,12 @@ mod touch_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod wrapper_tests;
 
-use std::{ops::Range, rc::Rc};
+use std::rc::Rc;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ElementId, Entity, FontWeight,
-    HighlightStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, WeakEntity,
-    Window, div, prelude::*,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*,
 };
 
 use crate::{
@@ -29,100 +28,8 @@ use crate::{
 pub use kinds::{Command, CommandPalette, QuickOpen, QuickSwitcher, SearchPalette};
 pub use launcher::QuickLauncher;
 
-/// How well a query fits a text, and the byte ranges it covers.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Fit {
-    pub score: i32,
-    pub hits: Vec<Range<usize>>,
-}
-
-fn fold(c: char) -> char {
-    c.to_lowercase()
-        .next()
-        .expect("a char lowercases to at least one char")
-}
-
-/// The query's characters in order within `text`, ignoring case and spaces. Word starts and runs score higher, gaps lower.
-pub(crate) fn fuzzy(query: &str, text: &str) -> Option<Fit> {
-    let query: Vec<char> = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(fold)
-        .collect();
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut next = 0;
-    let end = match query.len() {
-        0 => {
-            return Some(Fit {
-                score: 0,
-                hits: Vec::new(),
-            });
-        }
-        len => chars.iter().position(|&(_, c)| {
-            next += usize::from(fold(c) == query[next]);
-            next == len
-        })?,
-    };
-    // ponytail: the tightest window at the first full match, not the best; score every window if rankings disappoint.
-    let mut at = Vec::with_capacity(query.len());
-    for ix in (0..=end).rev() {
-        if at.len() < query.len() && fold(chars[ix].1) == query[query.len() - 1 - at.len()] {
-            at.push(ix);
-        }
-    }
-    at.reverse();
-    let starts_word = |ix: usize| {
-        ix == 0 || {
-            let (before, here) = (chars[ix - 1].1, chars[ix].1);
-            !before.is_alphanumeric() || (before.is_lowercase() && here.is_uppercase())
-        }
-    };
-    let mut score = 0;
-    let mut hits: Vec<Range<usize>> = Vec::new();
-    for (k, &ix) in at.iter().enumerate() {
-        let bonus = if starts_word(ix) { 8 } else { 0 };
-        score += 16 + if k == 0 { bonus * 2 } else { bonus };
-        if k > 0 {
-            let gap = (ix - at[k - 1] - 1) as i32;
-            score += if gap == 0 { 4 } else { -2 - gap };
-        }
-        let (from, c) = chars[ix];
-        match hits.last_mut() {
-            Some(last) if last.end == from => last.end = from + c.len_utf8(),
-            _ => hits.push(from..from + c.len_utf8()),
-        }
-    }
-    Some(Fit { score, hits })
-}
-
-/// `text` with the letters a query matched drawn in the accent color.
-pub(crate) fn marked(text: SharedString, hits: Vec<Range<usize>>, cx: &App) -> AnyElement {
-    let mark = HighlightStyle {
-        color: Some(cx.theme().colors.accent),
-        font_weight: Some(FontWeight::SEMIBOLD),
-        ..Default::default()
-    };
-    StyledText::new(text)
-        .with_highlights(hits.into_iter().map(|hit| (hit, mark)))
-        .into_any_element()
-}
-
-/// One result: the value a pick hands back, then what the row shows.
-pub(crate) struct Row {
-    pub value: SharedString,
-    /// The row's plain name, for assistive technology.
-    pub name: SharedString,
-    pub icon: Option<IconName>,
-    pub label: AnyElement,
-    pub detail: Option<AnyElement>,
-    pub end: Option<AnyElement>,
-}
-
-/// Rows under an optional heading.
-pub(crate) struct Group {
-    pub title: Option<SharedString>,
-    pub rows: Vec<Row>,
-}
+mod fit;
+pub(crate) use fit::{Fit, Group, Row, fuzzy, marked};
 
 /// The row under the keyboard, the query it was set for, and the list's scroll.
 #[derive(Default)]
@@ -152,6 +59,12 @@ pub(crate) struct Palette {
     pub groups: Vec<Group>,
     /// The row marked whenever the query changes.
     pub start: usize,
+    /// A caller-selected row takes precedence over `start` when it is enabled.
+    pub selected: Option<SharedString>,
+    /// Disabled values remain visible but cannot be focused or activated.
+    pub disabled: Vec<SharedString>,
+    /// A disabled host keeps dismissal available but suppresses result activation.
+    pub enabled: bool,
     /// Said when no row fits.
     pub empty: SharedString,
     pub on_pick: Option<OnValue>,
@@ -231,10 +144,25 @@ impl Palette {
             .iter()
             .flat_map(|group| group.rows.iter().map(|row| row.value.clone()))
             .collect();
+        let enabled: Vec<bool> = values
+            .iter()
+            .map(|value| self.enabled && !self.disabled.contains(value))
+            .collect();
         let count = values.len();
         let text = self.input.read(cx).text().to_string();
         if cursor.read(cx).query.as_deref() != Some(text.as_str()) {
-            let start = self.start.min(count.saturating_sub(1));
+            let fallback = self.start.min(count.saturating_sub(1));
+            let start = self
+                .selected
+                .as_ref()
+                .and_then(|value| values.iter().position(|candidate| candidate == value))
+                .filter(|&ix| enabled[ix])
+                .or_else(|| {
+                    (0..count)
+                        .map(|offset| (fallback + offset) % count)
+                        .find(|&ix| enabled[ix])
+                })
+                .unwrap_or(fallback);
             cursor.update(cx, |cursor, _| {
                 cursor.at = start;
                 cursor.query = Some(text);
@@ -255,14 +183,18 @@ impl Palette {
         }
         let slots = Rc::new((slots, heads));
         let go = {
-            let (cursor, slots) = (cursor.clone(), slots.clone());
+            let (cursor, slots, enabled) = (cursor.clone(), slots.clone(), enabled.clone());
             move |by: isize, cx: &mut App| {
-                if count == 0 {
+                if count == 0 || !enabled.iter().any(|enabled| *enabled) {
                     return;
                 }
                 cursor.update(cx, |cursor, cx| {
                     let at = cursor.at.min(count - 1) as isize;
-                    cursor.at = (at + by).rem_euclid(count as isize) as usize;
+                    let next = (1..=count)
+                        .map(|step| (at + by * step as isize).rem_euclid(count as isize) as usize)
+                        .find(|&ix| enabled[ix])
+                        .unwrap_or(at as usize);
+                    cursor.at = next;
                     let (slots, heads) = &*slots;
                     let head = heads.contains(&cursor.at) && (by < 0 || cursor.at == 0);
                     cursor
@@ -273,8 +205,16 @@ impl Palette {
             }
         };
         let pick: Pick = {
-            let (id, on_pick, close) = (self.id.clone(), self.on_pick, self.on_close.clone());
+            let (id, on_pick, close, enabled) = (
+                self.id.clone(),
+                self.on_pick,
+                self.on_close.clone(),
+                enabled.clone(),
+            );
             Rc::new(move |ix, window, cx| {
+                if !enabled.get(ix).copied().unwrap_or(false) {
+                    return;
+                }
                 let value = &values[ix];
                 log::info!("palette {id:?}: picked {value}");
                 close(window, cx);
@@ -305,6 +245,7 @@ impl Palette {
             for row in group.rows {
                 let (here, pick, hover) = (ix, pick.clone(), cursor.clone());
                 let completed = pick.clone();
+                let disabled = !enabled[ix];
                 children.push(
                     div()
                         .id(("row", ix))
@@ -323,9 +264,13 @@ impl Palette {
                         ))
                         .px_2()
                         .rounded(theme.radius(Radius::Md))
-                        .when(ix == at, |row| row.bg(colors.hover))
-                        .cursor_pointer()
+                        .when(ix == at && !disabled, |row| row.bg(colors.hover))
+                        .when(disabled, |row| row.opacity(0.5))
+                        .when(!disabled, |row| row.cursor_pointer())
                         .on_mouse_move(move |_, _, cx| {
+                            if disabled {
+                                return;
+                            }
                             if hover.read(cx).at != here {
                                 hover.update(cx, |cursor, cx| {
                                     cursor.at = here;
@@ -333,14 +278,16 @@ impl Palette {
                                 });
                             }
                         })
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            if !touch {
-                                pick(here, window, cx);
-                            }
+                        .when(!disabled, |row| {
+                            row.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                if !touch {
+                                    pick(here, window, cx);
+                                }
+                            })
                         })
-                        .when(touch, |row| {
+                        .when(touch && !disabled, |row| {
                             row.on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 completed(here, window, cx);

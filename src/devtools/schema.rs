@@ -116,6 +116,7 @@ pub struct SchemaTree {
     schemas: Vec<Schema>,
     open: Vec<SharedString>,
     selected: Vec<SharedString>,
+    disabled: bool,
     on_select: Option<OnKeys>,
 }
 
@@ -126,8 +127,14 @@ impl SchemaTree {
             schemas: schemas.into_iter().collect(),
             open: Vec::new(),
             selected: Vec::new(),
+            disabled: false,
             on_select: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// The paths open at first.
@@ -178,10 +185,13 @@ impl RenderOnce for SchemaTree {
         let tree = Tree::new(self.id, nodes)
             .open(self.open)
             .selected(self.selected)
+            .disabled(self.disabled)
             .size_full();
         match self.on_select {
-            Some(on_select) => tree.on_select(move |keys, window, cx| on_select(keys, window, cx)),
-            None => tree,
+            Some(on_select) if !self.disabled => {
+                tree.on_select(move |keys, window, cx| on_select(keys, window, cx))
+            }
+            Some(_) | None => tree,
         }
     }
 }

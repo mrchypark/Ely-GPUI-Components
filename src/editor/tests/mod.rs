@@ -20,6 +20,46 @@ pub(super) fn editor<'a>(
 }
 
 #[gpui::test]
+fn a_disabled_editor_blurs_reintroduced_focus_on_set_and_render(cx: &mut TestAppContext) {
+    let (editor, cx) = editor("let value = 1;", cx);
+    cx.run_until_parked();
+
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    cx.update(|window, cx| {
+        window.focus(&focus, cx);
+        assert!(focus.is_focused(window));
+        editor.update(cx, |editor, cx| editor.set_disabled(true, window, cx));
+        assert!(
+            !focus.is_focused(window),
+            "disabling an active editor clears focus"
+        );
+
+        window.focus(&focus, cx);
+        assert!(
+            focus.is_focused(window),
+            "the test reintroduces stale focus"
+        );
+        editor.update(cx, |editor, cx| editor.set_disabled(true, window, cx));
+        assert!(
+            !focus.is_focused(window),
+            "an already-disabled editor still clears reintroduced focus"
+        );
+
+        window.focus(&focus, cx);
+        assert!(
+            focus.is_focused(window),
+            "the render invariant has stale focus"
+        );
+        editor.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|window, _| focus.is_focused(window)),
+        "rendering a disabled editor clears externally restored focus"
+    );
+}
+
+#[gpui::test]
 fn a_narrow_editor_reveals_the_long_line_and_caret(cx: &mut TestAppContext) {
     let text = format!("short\n{}!", "long line ".repeat(24));
     let (editor, cx) = editor(&text, cx);

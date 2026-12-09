@@ -53,10 +53,10 @@ fn touch_input_group_options_and_password_visibility(cx: &mut TestAppContext) {
         InputDesign { group, password }
     });
     cx.update(|window, _| {
-        window.resize(gpui::size(px(390.), px(844.)));
         window.set_rem_size(px(8.));
         window.activate_window();
     });
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
     cx.run_until_parked();
     let (group, password) =
         view.read_with(cx, |view, _| (view.group.clone(), view.password.clone()));

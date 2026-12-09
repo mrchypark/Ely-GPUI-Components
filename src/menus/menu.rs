@@ -24,6 +24,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Spot {
     Under,
+    Above,
     At(Point<Pixels>),
 }
 
@@ -132,6 +133,21 @@ impl Open {
         });
         if let Some(takeover) = takeover {
             give_back(&takeover, window, cx);
+        }
+    }
+
+    /// Closes a disabled host without restoring focus to its unavailable trigger.
+    pub(crate) fn close_disabled(state: &Entity<Open>, window: &mut Window, cx: &mut App) {
+        let owned = state
+            .read(cx)
+            .takeover
+            .as_ref()
+            .is_some_and(|takeover| takeover.read(cx).focus.contains_focused(window, cx));
+        let keep = window.focused(cx).filter(|_| !owned);
+        Self::close(state, window, cx);
+        match keep {
+            Some(focus) => window.focus(&focus, cx),
+            None => window.blur(cx),
         }
     }
 }

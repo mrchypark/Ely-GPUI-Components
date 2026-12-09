@@ -116,6 +116,7 @@ pub(super) fn open_letter(
     body: SmallVec<[AnyElement; 2]>,
     zone: &TimeZone,
     asks: &Asks,
+    disabled: bool,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -128,6 +129,7 @@ pub(super) fn open_letter(
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip(tip)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("mail {key}: {name}");
                     ask(&key, window, cx)
@@ -142,7 +144,8 @@ pub(super) fn open_letter(
             (id.clone(), format!("file-{key}-{ix}")),
             name.clone(),
             *bytes,
-        );
+        )
+        .disabled(disabled);
         match asks.download.clone() {
             Some(download) => {
                 let (key, name) = (key.clone(), name.clone());
@@ -269,6 +272,7 @@ pub struct MailReader {
     zone: Option<TimeZone>,
     body: SmallVec<[AnyElement; 2]>,
     asks: Asks,
+    disabled: bool,
 }
 
 impl MailReader {
@@ -284,12 +288,19 @@ impl MailReader {
             zone: None,
             body: SmallVec::new(),
             asks: Asks::default(),
+            disabled: false,
         }
     }
 
     /// The zone its date reads in; the system's otherwise.
     pub fn zone(mut self, zone: TimeZone) -> Self {
         self.zone = Some(zone);
+        self
+    }
+
+    /// Keeps message content readable without allowing mail actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -360,6 +371,7 @@ impl RenderOnce for MailReader {
                 self.body,
                 &zone,
                 &self.asks,
+                self.disabled,
                 cx,
             ))
     }

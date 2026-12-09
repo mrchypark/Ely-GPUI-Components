@@ -21,6 +21,7 @@ pub struct ConfirmationCard {
     detail: SmallVec<[AnyElement; 2]>,
     confirm: SharedString,
     destructive: bool,
+    disabled: bool,
     on_confirm: Option<Run>,
     on_cancel: Option<Run>,
 }
@@ -34,6 +35,7 @@ impl ConfirmationCard {
             detail: SmallVec::new(),
             confirm: "Confirm".into(),
             destructive: false,
+            disabled: false,
             on_confirm: None,
             on_cancel: None,
         }
@@ -53,6 +55,11 @@ impl ConfirmationCard {
     /// The confirming button turns danger.
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -128,11 +135,13 @@ impl RenderOnce for ConfirmationCard {
                     .gap_2()
                     .child(
                         Button::new((self.id.clone(), "cancel"), "Cancel")
+                            .disabled(self.disabled)
                             .variant(ButtonVariant::Ghost)
                             .on_click(run(cancel, "cancelled")),
                     )
                     .child(
                         Button::new((self.id.clone(), "confirm"), self.confirm)
+                            .disabled(self.disabled)
                             .variant(variant)
                             .on_click(run(confirm, "confirmed")),
                     ),

@@ -1,16 +1,17 @@
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     AppContext, Context, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
     TestAppContext, VisualTestContext, Window, div, px, size,
 };
 
-use super::{CommandBlock, CommandState, Target, Terminal};
+use super::{CommandBlock, CommandState, LogLevel, LogLine, LogViewer, Target, Terminal};
 use crate::theme::Theme;
 
 /// A phone-sized window, in touch mode, where a command block and a terminal sit.
 struct Phone {
     folded: bool,
+    disabled: bool,
 }
 
 impl Render for Phone {
@@ -27,6 +28,7 @@ impl Render for Phone {
                     took: Duration::from_secs(3),
                 },
             )
+            .disabled(self.disabled)
             .on_fold(move |folded, _, cx| {
                 view.update(cx, |phone, cx| {
                     phone.folded = folded;
@@ -53,11 +55,91 @@ fn phone(cx: &mut TestAppContext) -> (gpui::Entity<Phone>, &mut VisualTestContex
     });
     let (view, cx) = cx.add_window_view(|window, _| {
         window.set_rem_size(px(16.));
-        Phone { folded: false }
+        Phone {
+            folded: false,
+            disabled: false,
+        }
     });
     cx.simulate_resize(size(px(390.), px(844.)));
     settle(cx);
     (view, cx)
+}
+
+#[gpui::test]
+fn a_disabled_command_block_keeps_fold_inert_then_reenables(cx: &mut TestAppContext) {
+    let (view, cx) = phone(cx);
+    view.update(cx, |phone, cx| {
+        phone.disabled = true;
+        cx.notify();
+    });
+    settle(cx);
+    let fold = cx
+        .debug_bounds("terminal-command-fold")
+        .expect("disabled fold remains visible");
+    cx.simulate_click(fold.center(), Modifiers::none());
+    settle(cx);
+    assert!(!view.read_with(cx, |phone, _| phone.folded));
+
+    view.update(cx, |phone, cx| {
+        phone.disabled = false;
+        cx.notify();
+    });
+    settle(cx);
+    cx.simulate_click(fold.center(), Modifiers::none());
+    settle(cx);
+    assert!(view.read_with(cx, |phone, _| phone.folded));
+}
+
+struct LogProbe {
+    disabled: bool,
+    least: LogLevel,
+}
+
+impl Render for LogProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        LogViewer::new(
+            "logs",
+            Rc::new(vec![LogLine {
+                at: "12:00:00".into(),
+                level: LogLevel::Info,
+                target: "ely::terminal".into(),
+                message: "ready".into(),
+            }]),
+        )
+        .least(self.least)
+        .disabled(self.disabled)
+        .on_least(move |least, _, cx| {
+            view.update(cx, |probe, cx| {
+                probe.least = least;
+                cx.notify();
+            })
+        })
+    }
+}
+
+#[gpui::test]
+fn a_disabled_log_viewer_blocks_level_changes_then_reenables(cx: &mut TestAppContext) {
+    cx.update(Theme::init);
+    let (view, cx) = cx.add_window_view(|_, _| LogProbe {
+        disabled: true,
+        least: LogLevel::Trace,
+    });
+    cx.simulate_resize(size(px(390.), px(300.)));
+    settle(cx);
+    let error = cx.debug_bounds("segment ERROR").expect("error level draws");
+    cx.simulate_click(error.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(view.read_with(cx, |probe, _| probe.least), LogLevel::Trace);
+
+    view.update(cx, |probe, cx| {
+        probe.disabled = false;
+        cx.notify();
+    });
+    settle(cx);
+    cx.simulate_click(error.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(view.read_with(cx, |probe, _| probe.least), LogLevel::Error);
 }
 
 #[gpui::test]

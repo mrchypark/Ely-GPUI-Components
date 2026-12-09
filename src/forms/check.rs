@@ -9,6 +9,7 @@ use gpui::{
 use super::{
     Choice,
     options::{OnFlag, OnValues},
+    select::A11yDisabled,
 };
 use crate::{
     i18n, motion,
@@ -142,6 +143,9 @@ impl RenderOnce for Checkbox {
             window,
             cx,
         );
+        if self.disabled && focus.is_focused(window) {
+            window.blur(cx);
+        }
         let changes = motion::changes((self.id.clone(), "changes"), self.state, window, cx);
         let focused = focus.is_focused(window);
         let next = self.state != CheckState::On;
@@ -157,7 +161,7 @@ impl RenderOnce for Checkbox {
             CheckState::On => Toggled::True,
             CheckState::Mixed => Toggled::Mixed,
         };
-        div()
+        let body = div()
             .id(self.id)
             .role(Role::CheckBox)
             .map(|row| theme.touch_target(row))
@@ -166,7 +170,7 @@ impl RenderOnce for Checkbox {
             .when(self.disabled, |row| {
                 row.aria_description(i18n::text(cx, "state.unavailable", &[]))
             })
-            .track_focus(&focus)
+            .when(!self.disabled, |row| row.track_focus(&focus))
             .flex()
             .items_center()
             .gap_2()
@@ -189,7 +193,12 @@ impl RenderOnce for Checkbox {
                     .flex_1()
                     .min_w_0()
                     .child(label)
-            }))
+            }));
+        if self.disabled {
+            A11yDisabled::new(body).into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 }
 

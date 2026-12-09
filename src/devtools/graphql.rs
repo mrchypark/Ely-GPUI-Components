@@ -57,6 +57,7 @@ pub struct GraphQLExplorer {
     answer: Option<SharedString>,
     search: Entity<TextInput>,
     running: bool,
+    disabled: Option<bool>,
     on_run: OnRun,
     on_pick: Option<OnKey>,
 }
@@ -79,9 +80,15 @@ impl GraphQLExplorer {
             answer: None,
             search: search.clone(),
             running: false,
+            disabled: None,
             on_run: Rc::new(on_run),
             on_pick: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
     }
 
     /// The last answer, as JSON.
@@ -105,7 +112,26 @@ impl GraphQLExplorer {
 }
 
 impl RenderOnce for GraphQLExplorer {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled.unwrap_or(false);
+        if let Some(disabled) = self.disabled
+            && self.query.read(cx).is_disabled() != disabled
+        {
+            self.query
+                .update(cx, |editor, cx| editor.set_disabled(disabled, window, cx));
+        }
+        if let Some(disabled) = self.disabled
+            && self.variables.read(cx).is_disabled() != disabled
+        {
+            self.variables
+                .update(cx, |editor, cx| editor.set_disabled(disabled, window, cx));
+        }
+        if let Some(disabled) = self.disabled
+            && self.search.read(cx).is_disabled() != disabled
+        {
+            self.search
+                .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
         let id = self.id;
         let theme = cx.theme();
         let nodes = self.types.iter().map(|ty| {
@@ -120,8 +146,10 @@ impl RenderOnce for GraphQLExplorer {
                     TreeNode::new(format!("{}.{field}", ty.name), field.clone()).note(of.clone())
                 }))
         });
-        let mut schema = Tree::new((id.clone(), "schema"), nodes).size_full();
-        if let Some(on_pick) = self.on_pick {
+        let mut schema = Tree::new((id.clone(), "schema"), nodes)
+            .size_full()
+            .disabled(disabled);
+        if let Some(on_pick) = self.on_pick.filter(|_| !disabled) {
             schema = schema.on_activate(move |path, window, cx| {
                 log::info!("graphql explorer: pick {path}");
                 on_pick(path, window, cx);
@@ -151,7 +179,11 @@ impl RenderOnce for GraphQLExplorer {
         let rests = self.running || unread.is_some();
         let answer = match self.answer {
             Some(json) => {
-                JsonViewer::new((id.clone(), "answer"), json, &self.search).into_any_element()
+                let answer = JsonViewer::new((id.clone(), "answer"), json, &self.search);
+                match self.disabled {
+                    Some(disabled) => answer.disabled(disabled).into_any_element(),
+                    None => answer.into_any_element(),
+                }
             }
             None => EmptyState::new((id.clone(), "none"), IconName::Play, "No answer yet")
                 .body("Run the query to see what comes back.")
@@ -198,7 +230,7 @@ impl RenderOnce for GraphQLExplorer {
                                         if self.running { "Running…" } else { "Run" },
                                     )
                                     .variant(ButtonVariant::Primary)
-                                    .disabled(rests)
+                                    .disabled(disabled || rests)
                                     .on_click(
                                         move |_, window, cx| {
                                             let (query, variables) = (

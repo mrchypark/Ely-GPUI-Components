@@ -23,6 +23,7 @@ pub struct ChannelHeader {
     members: Option<(usize, Run)>,
     pins: Option<(usize, Run)>,
     on_call: Option<Run>,
+    disabled: bool,
 }
 
 impl ChannelHeader {
@@ -35,6 +36,7 @@ impl ChannelHeader {
             members: None,
             pins: None,
             on_call: None,
+            disabled: false,
         }
     }
 
@@ -68,12 +70,18 @@ impl ChannelHeader {
         self.on_call = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ChannelHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let disabled = self.disabled;
         let counted =
             |key: &'static str, icon: IconName, tip: &'static str, what: Option<(usize, Run)>| {
                 what.map(|(count, run)| {
@@ -81,6 +89,7 @@ impl RenderOnce for ChannelHeader {
                         .icon(icon)
                         .variant(ButtonVariant::Ghost)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             log::info!("channel header: {tip}");
                             run(window, cx)
@@ -92,6 +101,7 @@ impl RenderOnce for ChannelHeader {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip("Start a call")
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("channel header: call");
                     run(window, cx)

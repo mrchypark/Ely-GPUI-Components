@@ -40,6 +40,7 @@ pub struct RichTextEditor {
     people: Vec<SharedString>,
     end: Option<AnyElement>,
     beside: Option<AnyElement>,
+    disabled: bool,
 }
 
 impl RichTextEditor {
@@ -51,6 +52,7 @@ impl RichTextEditor {
             people: Vec::new(),
             end: None,
             beside: None,
+            disabled: false,
         }
     }
 
@@ -71,11 +73,22 @@ impl RichTextEditor {
         self.people = handles.into_iter().map(Into::into).collect();
         self
     }
+
+    /// Keeps the document readable while disabling its editing controls.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for RichTextEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.field.read(cx).is_disabled() != self.disabled {
+            self.field
+                .update(cx, |field, cx| field.set_disabled(self.disabled, cx));
+        }
         let input = self.field.read(cx);
+        let cannot_edit = self.disabled || input.is_read_only();
         assert!(
             input.is_multi_line(),
             "rich text {:?} needs a field of several lines",
@@ -110,26 +123,53 @@ impl RenderOnce for RichTextEditor {
                     on,
                     Some(open_link.clone()),
                     platform,
+                    cannot_edit,
                 )
             }),
         );
-        let suggestions = offers(
+        let mut suggestions = offers(
             (self.id.clone(), "offers").into(),
             &self.field,
             &self.people,
             None,
             cx,
-        )
-        .wrap(self.field.clone(), window, cx);
+        );
+        if cannot_edit {
+            suggestions.rows.clear();
+            suggestions.trigger = None;
+        }
+        let suggestions = suggestions.wrap(self.field.clone(), window, cx);
         let theme = cx.theme();
         let colors = theme.colors.clone();
-        let (bold, italic, link) = (self.field.clone(), self.field.clone(), open_link.clone());
+        let compact = theme.touch_mode
+            && window.viewport_size().width
+                < theme
+                    .touch_compact_width()
+                    .max((theme.label_width() * 4.).to_pixels(window.rem_size()));
+        let (bold, italic, link, disabled) = (
+            self.field.clone(),
+            self.field.clone(),
+            open_link.clone(),
+            cannot_edit,
+        );
         div()
             .id(self.id.clone())
             .key_context(CONTEXT)
-            .on_action(move |_: &ToggleBold, _, cx| format(&bold, Format::Bold, cx))
-            .on_action(move |_: &ToggleItalic, _, cx| format(&italic, Format::Italic, cx))
-            .on_action(move |_: &EditLink, window, cx| link(window, cx))
+            .on_action(move |_: &ToggleBold, _, cx| {
+                if !disabled {
+                    format(&bold, Format::Bold, cx)
+                }
+            })
+            .on_action(move |_: &ToggleItalic, _, cx| {
+                if !disabled {
+                    format(&italic, Format::Italic, cx)
+                }
+            })
+            .on_action(move |_: &EditLink, window, cx| {
+                if !disabled {
+                    link(window, cx)
+                }
+            })
             .flex()
             .flex_col()
             .when(theme.touch_mode, |editor| editor.min_w_0())
@@ -148,6 +188,7 @@ impl RenderOnce for RichTextEditor {
                     .border_color(colors.border)
                     .child(
                         FixedFormatToolbar::new((self.id.clone(), "tools"), &self.field)
+                            .disabled(cannot_edit)
                             .on_link(move |window, cx| open_link(window, cx)),
                     )
                     .children(self.end),
@@ -155,14 +196,33 @@ impl RenderOnce for RichTextEditor {
             .child(
                 div()
                     .flex()
-                    .child(div().flex_1().min_w_0().px_4().py_3().child(suggestions))
+                    .min_w_0()
+                    .when(compact, |body| body.flex_col())
+                    .child(
+                        div()
+                            .debug_selector(|| "rich-text-source-pane".into())
+                            .flex_1()
+                            .min_w_0()
+                            .when(compact, |pane| pane.flex_none().w_full().px_4().py_3())
+                            .when(!compact, |pane| pane.px_4().py_3())
+                            .child(suggestions),
+                    )
                     .children(self.beside.map(|beside| {
                         div()
+                            .debug_selector(|| "rich-text-preview-pane".into())
                             .flex_1()
                             .min_w_0()
                             .px_4()
                             .py_3()
                             .border_l_1()
+                            .when(compact, |pane| {
+                                pane.flex_none()
+                                    .w_full()
+                                    .px_4()
+                                    .py_3()
+                                    .border_l_0()
+                                    .border_t_1()
+                            })
                             .border_color(colors.border)
                             .child(beside)
                     })),
@@ -173,6 +233,9 @@ impl RenderOnce for RichTextEditor {
                     .flex()
                     .justify_between()
                     .px_4()
+                    .when(compact, |footer| {
+                        footer.flex_col().items_start().gap_2().px_4()
+                    })
                     .py_2()
                     .border_t_1()
                     .border_color(colors.border)
@@ -180,7 +243,7 @@ impl RenderOnce for RichTextEditor {
                     .child(WordCount::new(text.clone()))
                     .child(ReadingTime::new(text)),
             )
-            .when(*linking.read(cx), |editor| {
+            .when(!cannot_edit && *linking.read(cx), |editor| {
                 editor.child(LinkEditor::new(
                     (self.id.clone(), "link"),
                     &self.field,

@@ -39,6 +39,7 @@ pub struct ToolPalette {
     id: ElementId,
     tool: Tool,
     tools: Vec<Tool>,
+    disabled: bool,
     on_change: Option<OnTool>,
 }
 
@@ -48,6 +49,7 @@ impl ToolPalette {
             id: id.into(),
             tool,
             tools: Tool::ALL.to_vec(),
+            disabled: false,
             on_change: None,
         }
     }
@@ -55,6 +57,11 @@ impl ToolPalette {
     /// The tools it offers, in order; the picked one among them.
     pub fn tools(mut self, tools: impl IntoIterator<Item = Tool>) -> Self {
         self.tools = tools.into_iter().collect();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -95,6 +102,7 @@ impl RenderOnce for ToolPalette {
                     on_change(tool, window, cx);
                 }
             })
+            .disabled(self.disabled)
     }
 }
 

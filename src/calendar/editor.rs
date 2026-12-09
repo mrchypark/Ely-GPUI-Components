@@ -10,221 +10,84 @@ use super::{
     event::{Event, When},
     recurrence::RecurrenceEditor,
     reminders::ReminderPicker,
-    repeat::Recurrence,
+    repeat::{Ends, Recurrence},
 };
 use crate::{
     buttons::{Button, ButtonVariant},
     forms::{
-        ColorPalette, DatePicker, DateTimePicker, FormError, FormField, Input, InputEvent, Run,
-        Switch, TextInput,
+        ColorPalette, DatePicker, DateTimePicker, FormError, FormField, Input, InputEvent, Switch,
+        TextInput,
     },
     theme::{ActiveTheme, HUE_NAMES},
     typography::format,
 };
 
 type OnDraft = Rc<dyn Fn(&EventDraft, &mut Window, &mut App)>;
+type OnChange = Rc<dyn Fn(&str, &EventDraft, &mut App)>;
 
 /// An event's parts as an editor hands them back.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EventDraft {
-    pub title: SharedString,
-    pub when: When,
-    pub place: SharedString,
-    pub hue: usize,
-    pub repeat: Option<Recurrence>,
-    pub reminders: Vec<u32>,
-    pub notes: SharedString,
-}
-
-impl EventDraft {
-    /// `event`'s parts, with no repeat, reminders or notes.
-    pub fn of(event: &Event) -> Self {
-        Self {
-            title: event.title.clone(),
-            when: event.when,
-            place: event.place.clone().unwrap_or_default(),
-            hue: event.hue,
-            repeat: None,
-            reminders: Vec::new(),
-            notes: SharedString::default(),
-        }
-    }
-
-    /// Why it cannot be saved: no title, or an end before its start.
-    pub(crate) fn fault(&self) -> Option<&'static str> {
-        if self.title.trim().is_empty() {
-            return Some("Give it a title.");
-        }
-        let backward = match self.when {
-            When::Timed { start, end } => end <= start,
-            When::AllDay { first, last } => last < first,
-        };
-        backward.then_some("It ends before it starts.")
-    }
-}
-
-/// `when` as whole days, or as hours from nine to ten on its first day; none when the zone holds no such hours.
-pub(super) fn toggled(when: When, zone: &TimeZone) -> Option<When> {
-    match when {
-        When::Timed { start, end } => {
-            let first = start.to_zoned(zone.clone()).date();
-            let last = end.to_zoned(zone.clone()).date().max(first);
-            Some(When::AllDay { first, last })
-        }
-        When::AllDay { first, .. } => {
-            let at = |hour| match first.at(hour, 0, 0, 0).to_zoned(zone.clone()) {
-                Ok(at) => Some(at.timestamp()),
-                Err(error) => {
-                    log::error!("event editor: {first} at {hour}:00 has no moment: {error}");
-                    None
-                }
-            };
-            Some(When::Timed {
-                start: at(9)?,
-                end: at(10)?,
-            })
-        }
-    }
-}
-
-/// `when` with its start moved to `start`, its length kept; none for an all-day event or an end past what jiff holds.
-pub(super) fn moved(when: When, start: Timestamp) -> Option<When> {
-    let When::Timed { start: was, end } = when else {
-        log::error!("event editor: an all-day event does not move by the hour");
-        return None;
-    };
-    let length: SignedDuration = end.duration_since(was);
-    match start.checked_add(length) {
-        Ok(end) => Some(When::Timed { start, end }),
-        Err(error) => {
-            log::error!("event editor: no end {length} after {start}: {error}");
-            None
-        }
-    }
-}
-
-/// The editor's working copy: what the owner gave, the parts changed so far, and the fields that hold its words.
-struct Editing {
-    seed: EventDraft,
-    draft: EventDraft,
-    title: Entity<TextInput>,
-    place: Entity<TextInput>,
-    notes: Entity<TextInput>,
-    _title: Subscription,
-}
-
-impl Editing {
-    fn fill(&mut self, seed: EventDraft, cx: &mut Context<Self>) {
-        for (input, text) in [
-            (&self.title, &seed.title),
-            (&self.place, &seed.place),
-            (&self.notes, &seed.notes),
-        ] {
-            input.update(cx, |input, cx| input.set_text(text.to_string(), cx));
-        }
-        self.draft = seed.clone();
-        self.seed = seed;
-    }
-
-    /// The draft as it stands, its words read from the fields.
-    fn current(&self, cx: &App) -> EventDraft {
-        let words =
-            |input: &Entity<TextInput>| SharedString::from(input.read(cx).text().to_string());
-        EventDraft {
-            title: words(&self.title).trim().to_string().into(),
-            place: words(&self.place).trim().to_string().into(),
-            notes: words(&self.notes),
-            ..self.draft.clone()
-        }
-    }
-}
-
-/// An event's parts in a form: its title, whole days or hours from and until, where, its color, how it repeats, its reminders and notes. Save waits for a title and an end after the start; Delete shows with its handler. A new draft from the owner starts it over.
-#[derive(IntoElement)]
-pub struct EventEditor {
-    id: ElementId,
-    draft: EventDraft,
-    zone: Option<TimeZone>,
-    on_save: Option<OnDraft>,
-    on_cancel: Option<Run>,
-    on_delete: Option<Run>,
-}
-
-impl EventEditor {
-    pub fn new(id: impl Into<ElementId>, draft: EventDraft) -> Self {
-        Self {
-            id: id.into(),
-            draft,
-            zone: None,
-            on_save: None,
-            on_cancel: None,
-            on_delete: None,
-        }
-    }
-
-    /// The zone its hours read in; the system's otherwise.
-    pub fn zone(mut self, zone: TimeZone) -> Self {
-        self.zone = Some(zone);
-        self
-    }
-
-    /// Gets the draft to keep.
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&EventDraft, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(Rc::new(handler));
-        self
-    }
-
-    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_cancel = Some(Rc::new(handler));
-        self
-    }
-
-    /// Offers Delete, for an event that already exists.
-    pub fn on_delete(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_delete = Some(Rc::new(handler));
-        self
-    }
-}
+#[path = "editor_model.rs"]
+mod model;
+use model::{Editing, recurrence_change_name};
+pub use model::{EventDraft, EventEditor};
+pub(super) use model::{moved, toggled};
 
 impl RenderOnce for EventEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("event editor"));
         let seed = self.draft.clone();
+        let invalid_start = self.invalid_start;
+        let invalid_end = self.invalid_end;
         let editing = window.use_keyed_state(
             (self.id.clone(), "editing"),
             cx,
             |window, cx: &mut Context<Editing>| {
                 let mut field = |placeholder: &'static str, text: &SharedString, lines: bool| {
                     cx.new(|cx| {
-                        let input = TextInput::new(window, cx).placeholder(placeholder);
+                        let input = TextInput::new(window, cx)
+                            .placeholder(placeholder)
+                            .label(placeholder);
                         let mut input = match lines {
                             true => input.multi_line(3, 6),
                             false => input,
                         };
                         input.set_text(text.to_string(), cx);
+                        input.set_disabled(disabled, cx);
                         input
                     })
                 };
                 let title = field("Title", &seed.title, false);
                 let place = field("Where", &seed.place, false);
                 let notes = field("Notes", &seed.notes, true);
-                let watch = cx.subscribe(&title, |_, _, event: &InputEvent, cx| {
-                    if *event == InputEvent::Changed {
-                        cx.notify();
-                    }
-                });
+                let mut watch =
+                    |name: &'static str, input: Entity<TextInput>, on_change: Option<OnChange>| {
+                        cx.subscribe(&input, move |editing, _, event: &InputEvent, cx| {
+                            if *event != InputEvent::Changed {
+                                return;
+                            }
+                            if let Some(on_change) = &on_change {
+                                on_change(name, &editing.current_raw(cx), cx);
+                            }
+                            cx.notify();
+                        })
+                    };
+                let inputs = vec![
+                    watch("title", title.clone(), self.on_change.clone()),
+                    watch("location", place.clone(), self.on_change.clone()),
+                    watch("notes", notes.clone(), self.on_change.clone()),
+                ];
                 Editing {
                     seed: seed.clone(),
                     draft: seed.clone(),
                     title,
                     place,
                     notes,
-                    _title: watch,
+                    invalid_start,
+                    invalid_end,
+                    _inputs: inputs,
                 }
             },
         );
@@ -235,13 +98,28 @@ impl RenderOnce for EventEditor {
         let draft = editing.read(cx).current(cx);
         let edit = {
             let editing = editing.clone();
-            move |change: Rc<dyn Fn(&mut EventDraft)>| {
+            let on_change = self.on_change.clone();
+            let disabled = self.disabled;
+            move |name: &'static str, change: Rc<dyn Fn(&mut EventDraft)>| {
                 let editing = editing.clone();
+                let on_change = on_change.clone();
                 move |cx: &mut App| {
+                    if disabled {
+                        return;
+                    }
                     editing.update(cx, |editing, cx| {
                         change(&mut editing.draft);
+                        if name == "start" {
+                            editing.invalid_start = false;
+                        }
+                        if name == "end" {
+                            editing.invalid_end = false;
+                        }
                         cx.notify();
-                    })
+                    });
+                    if let Some(on_change) = &on_change {
+                        on_change(name, &editing.read(cx).current(cx), cx);
+                    }
                 }
             }
         };
@@ -257,76 +135,106 @@ impl RenderOnce for EventEditor {
             }
         };
         let whole = matches!(draft.when, When::AllDay { .. });
+        let invalid_start = editing.read(cx).invalid_start;
+        let invalid_end = editing.read(cx).invalid_end;
         let toggle = {
             let zone = zone.clone();
             let when = draft.when;
-            edit(Rc::new(move |draft| {
-                if let Some(when) = toggled(when, &zone) {
-                    draft.when = when;
-                }
-            }))
+            edit(
+                "all_day",
+                Rc::new(move |draft| {
+                    if let Some(when) = toggled(when, &zone) {
+                        draft.when = when;
+                    }
+                }),
+            )
         };
         let span: Vec<gpui::AnyElement> = match draft.when {
             When::Timed { start, end } => {
                 let (at, until) = (exact.clone(), exact.clone());
                 vec![
-                    DateTimePicker::new((self.id.clone(), "starts"), Some(civil(start)))
-                        .on_change({
-                            let edit = edit.clone();
-                            move |picked, _, cx| {
-                                let Some(start) = at(picked) else {
-                                    return;
-                                };
-                                edit(Rc::new(move |draft| {
+                    DateTimePicker::new(
+                        (self.id.clone(), "starts"),
+                        (!invalid_start).then(|| civil(start)),
+                    )
+                    .disabled(disabled)
+                    .on_change({
+                        let edit = edit.clone();
+                        move |picked, _, cx| {
+                            let Some(start) = at(picked) else {
+                                return;
+                            };
+                            edit(
+                                "start",
+                                Rc::new(move |draft| {
                                     if let Some(when) = moved(draft.when, start) {
                                         draft.when = when;
                                     }
-                                }))(cx)
-                            }
-                        })
-                        .into_any_element(),
-                    DateTimePicker::new((self.id.clone(), "ends"), Some(civil(end)))
-                        .on_change({
-                            let edit = edit.clone();
-                            move |picked, _, cx| {
-                                let Some(end) = until(picked) else {
-                                    return;
-                                };
-                                edit(Rc::new(move |draft| {
-                                    if let When::Timed { start, .. } = draft.when {
-                                        draft.when = When::Timed { start, end };
-                                    }
-                                }))(cx)
-                            }
-                        })
-                        .into_any_element(),
-                ]
-            }
-            When::AllDay { first, last } => vec![
-                DatePicker::new((self.id.clone(), "first"), Some(first))
-                    .on_change({
-                        let edit = edit.clone();
-                        move |day, _, cx| {
-                            let length = last - first;
-                            let Ok(last) = day.checked_add(length) else {
-                                log::error!("event editor: no day {length} after {day}");
-                                return;
-                            };
-                            edit(Rc::new(move |draft| {
-                                draft.when = When::AllDay { first: day, last };
-                            }))(cx)
+                                }),
+                            )(cx)
                         }
                     })
                     .into_any_element(),
-                DatePicker::new((self.id.clone(), "last"), Some(last))
+                    DateTimePicker::new(
+                        (self.id.clone(), "ends"),
+                        (!invalid_end).then(|| civil(end)),
+                    )
+                    .disabled(disabled)
+                    .on_change({
+                        let edit = edit.clone();
+                        move |picked, _, cx| {
+                            let Some(end) = until(picked) else {
+                                return;
+                            };
+                            edit(
+                                "end",
+                                Rc::new(move |draft| {
+                                    if let When::Timed { start, .. } = draft.when {
+                                        draft.when = When::Timed { start, end };
+                                    }
+                                }),
+                            )(cx)
+                        }
+                    })
+                    .into_any_element(),
+                ]
+            }
+            When::AllDay { first, last } => vec![
+                DatePicker::new(
+                    (self.id.clone(), "first"),
+                    (!invalid_start).then_some(first),
+                )
+                .disabled(disabled)
+                .on_change({
+                    let edit = edit.clone();
+                    move |day, _, cx| {
+                        let length = last - first;
+                        let Ok(last) = day.checked_add(length) else {
+                            log::error!("event editor: no day {length} after {day}");
+                            return;
+                        };
+                        edit(
+                            "start",
+                            Rc::new(move |draft| {
+                                draft.when = When::AllDay { first: day, last };
+                            }),
+                        )(cx)
+                    }
+                })
+                .into_any_element(),
+                DatePicker::new((self.id.clone(), "last"), (!invalid_end).then_some(last))
+                    .disabled(disabled)
                     .on_change({
                         let edit = edit.clone();
                         move |day, _, cx| {
-                            edit(Rc::new(move |draft| {
-                                if let When::AllDay { first, .. } = draft.when {
-                                    draft.when = When::AllDay { first, last: day };
-                                }
-                            }))(cx)
+                            edit(
+                                "end",
+                                Rc::new(move |draft| {
+                                    if let When::AllDay { first, .. } = draft.when {
+                                        draft.when = When::AllDay { first, last: day };
+                                    }
+                                }),
+                            )(cx)
                         }
                     })
                     .into_any_element(),
@@ -342,29 +250,51 @@ impl RenderOnce for EventEditor {
             place: None,
         }
         .days(&zone);
-        let fault = draft.fault();
+        let fault = editing
+            .read(cx)
+            .dates_invalid()
+            .then_some("Choose a valid start and end.")
+            .or_else(|| draft.fault());
         let save = {
-            let (editing, on_save, id) = (editing.clone(), self.on_save.clone(), self.id.clone());
+            let (editing, on_save, on_save_raw, id) = (
+                editing.clone(),
+                self.on_save.clone(),
+                self.on_save_raw.clone(),
+                self.id.clone(),
+            );
             Button::new((self.id.clone(), "save"), "Save")
+                .debug_selector(|| "event-editor-save".into())
                 .variant(ButtonVariant::Primary)
-                .disabled(fault.is_some())
+                .disabled(disabled || fault.is_some())
                 .on_click(move |_, window, cx| {
                     let draft = editing.read(cx).current(cx);
                     log::info!("event editor {id:?}: save {}", draft.title);
-                    if let Some(on_save) = &on_save {
+                    if let Some(on_save) = &on_save_raw {
+                        on_save(&editing.read(cx).current_raw(cx), window, cx);
+                    } else if let Some(on_save) = &on_save {
                         on_save(&draft, window, cx);
                     }
                 })
         };
         let cancel = self.on_cancel.clone().map(|on_cancel| {
             Button::new((self.id.clone(), "cancel"), "Cancel")
+                .debug_selector(|| "event-editor-cancel".into())
                 .variant(ButtonVariant::Ghost)
-                .on_click(move |_, window, cx| on_cancel(window, cx))
+                .disabled(disabled)
+                .on_click({
+                    let editing = editing.clone();
+                    move |_, window, cx| on_cancel(&editing.read(cx).current_raw(cx), window, cx)
+                })
         });
         let delete = self.on_delete.clone().map(|on_delete| {
             Button::new((self.id.clone(), "delete"), "Delete")
+                .debug_selector(|| "event-editor-delete".into())
                 .variant(ButtonVariant::Ghost)
-                .on_click(move |_, window, cx| on_delete(window, cx))
+                .disabled(disabled)
+                .on_click({
+                    let editing = editing.clone();
+                    move |_, window, cx| on_delete(&editing.read(cx).current_raw(cx), window, cx)
+                })
         });
         let (title, place, notes) = {
             let editing = editing.read(cx);
@@ -382,11 +312,16 @@ impl RenderOnce for EventEditor {
             .child(
                 FormField::new((self.id.clone(), "title-field"), "Title")
                     .required()
-                    .child(Input::new(&title)),
+                    .child(
+                        div()
+                            .debug_selector(|| "event-editor-title-input".into())
+                            .child(Input::new(&title)),
+                    ),
             )
             .child(
                 Switch::new((self.id.clone(), "all-day"), whole)
                     .label("All day")
+                    .disabled(disabled)
                     .on_change(move |_, _, cx| toggle(cx)),
             )
             .child(
@@ -394,22 +329,32 @@ impl RenderOnce for EventEditor {
                     span.into_iter()
                         .zip(["Starts", "Ends"])
                         .map(|(picker, label)| {
-                            div().flex_1().min_w(theme.label_width()).child(
-                                FormField::new((self.id.clone(), label), label).child(picker),
-                            )
+                            div()
+                                .debug_selector({
+                                    let selector = label.to_lowercase();
+                                    move || format!("event-editor-{selector}")
+                                })
+                                .flex_1()
+                                .flex_basis(theme.label_width() * 2.0)
+                                .min_w_0()
+                                .max_w_full()
+                                .child(
+                                    FormField::new((self.id.clone(), label), label).child(picker),
+                                )
                         }),
                 ),
             )
-            .children((fault == Some("It ends before it starts.")).then(|| {
+            .children(fault.map(|message| {
                 div()
                     .debug_selector(|| "editor-fault".into())
-                    .child(FormError::new(
-                        (self.id.clone(), "fault"),
-                        "It ends before it starts.",
-                    ))
+                    .child(FormError::new((self.id.clone(), "fault"), message))
             }))
             .child(
-                FormField::new((self.id.clone(), "place-field"), "Where").child(Input::new(&place)),
+                FormField::new((self.id.clone(), "place-field"), "Where").child(
+                    div()
+                        .debug_selector(|| "event-editor-location-input".into())
+                        .child(Input::new(&place)),
+                ),
             )
             .child(
                 FormField::new((self.id.clone(), "color-field"), "Color").child(
@@ -421,6 +366,7 @@ impl RenderOnce for EventEditor {
                             .map(|(name, color)| (*name, color)),
                     )
                     .selected(chart[draft.hue])
+                    .disabled(disabled)
                     .on_change({
                         let edit = edit.clone();
                         move |color, _, cx| {
@@ -428,7 +374,7 @@ impl RenderOnce for EventEditor {
                                 .iter()
                                 .position(|each| *each == color)
                                 .expect("a hue of the chart");
-                            edit(Rc::new(move |draft| draft.hue = hue))(cx)
+                            edit("hue", Rc::new(move |draft| draft.hue = hue))(cx)
                         }
                     }),
                 ),
@@ -436,10 +382,15 @@ impl RenderOnce for EventEditor {
             .child(
                 FormField::new((self.id.clone(), "repeat-field"), "Repeat").child(
                     RecurrenceEditor::new((self.id.clone(), "repeat"), first, draft.repeat.clone())
+                        .disabled(disabled)
                         .on_change({
                             let edit = edit.clone();
+                            let before = draft.repeat.clone();
                             move |rule, _, cx| {
-                                edit(Rc::new(move |draft| draft.repeat = rule.clone()))(cx)
+                                edit(
+                                    recurrence_change_name(before.as_ref(), rule.as_ref()),
+                                    Rc::new(move |draft| draft.repeat = rule.clone()),
+                                )(cx)
                             }
                         }),
                 ),
@@ -447,11 +398,15 @@ impl RenderOnce for EventEditor {
             .child(
                 FormField::new((self.id.clone(), "reminders-field"), "Reminders").child(
                     ReminderPicker::new((self.id.clone(), "reminders"), draft.reminders.clone())
+                        .disabled(disabled)
                         .on_change({
                             let edit = edit.clone();
                             move |minutes, _, cx| {
                                 let minutes = minutes.to_vec();
-                                edit(Rc::new(move |draft| draft.reminders = minutes.clone()))(cx)
+                                edit(
+                                    "reminders",
+                                    Rc::new(move |draft| draft.reminders = minutes.clone()),
+                                )(cx)
                             }
                         }),
                 ),

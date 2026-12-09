@@ -44,6 +44,7 @@ pub struct ChatMessage {
     sender_id: Option<SharedString>,
     author: SharedString,
     at: Timestamp,
+    time_label: Option<SharedString>,
     picture: Option<ImageSource>,
     after: Option<(Option<SharedString>, SharedString, Timestamp)>,
     grouped: Option<bool>,
@@ -63,6 +64,7 @@ impl ChatMessage {
             sender_id: None,
             author: author.into(),
             at,
+            time_label: None,
             picture: None,
             after: None,
             grouped: None,
@@ -74,6 +76,12 @@ impl ChatMessage {
             on_delete: None,
             on_swipe_reply: None,
         }
+    }
+
+    /// Shows caller-provided time text instead of deriving it from the timestamp.
+    pub fn time_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.time_label = Some(label.into());
+        self
     }
 
     pub fn sender_id(mut self, sender_id: impl Into<SharedString>) -> Self {
@@ -165,7 +173,12 @@ impl RenderOnce for ChatMessage {
                 )
             })
         });
-        let time = format::datetime(self.at, &zone, "%H:%M").expect("a fixed pattern formats");
+        let time = match self.time_label.clone() {
+            Some(label) => label,
+            None => format::datetime(self.at, &zone, "%H:%M")
+                .expect("a fixed pattern formats")
+                .into(),
+        };
         let group = SharedString::from(format!("chat-message-{}", self.id));
         let line = rems(theme.text_size(TextSize::Base).0 * LEADING);
         let gutter = div().flex_none().w(theme.avatar_size(AvatarSize::Md));
@@ -200,7 +213,10 @@ impl RenderOnce for ChatMessage {
         let head = (!joined).then(|| {
             div()
                 .debug_selector(move || format!("message-head {named}"))
+                .w_full()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_baseline()
                 .gap_2()
                 .child(
@@ -252,44 +268,54 @@ impl RenderOnce for ChatMessage {
                     )
                 })
         });
-        let row = div()
-            .id(self.id.clone())
-            .debug_selector(move || format!("message {named}"))
-            .group(group)
-            .flex()
-            .gap_3()
-            .px_3()
-            .map(|row| {
-                if joined {
-                    row.py_0p5()
-                } else {
-                    row.pt_2().pb_0p5()
-                }
-            })
-            .rounded(theme.radius(Radius::Md))
-            .hover(|style| style.bg(colors.hover))
-            .child(gutter)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .text_size(theme.text_size(TextSize::Base))
-                    .line_height(relative(LEADING))
-                    .children(head)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .text_color(colors.fg)
-                            .children(self.body),
-                    )
-                    .children(self.footer.map(|footer| div().pt_1().child(footer))),
-            )
-            .children(actions)
-            .into_any_element();
+        let content_id = self.id.clone();
+        let row =
+            div()
+                .id(self.id.clone())
+                .debug_selector(move || format!("message {named}"))
+                .w_full()
+                .min_w_0()
+                .max_w_full()
+                .group(group)
+                .flex()
+                .gap_3()
+                .px_3()
+                .map(|row| {
+                    if joined {
+                        row.py_0p5()
+                    } else {
+                        row.pt_2().pb_0p5()
+                    }
+                })
+                .rounded(theme.radius(Radius::Md))
+                .hover(|style| style.bg(colors.hover))
+                .child(gutter)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .text_size(theme.text_size(TextSize::Base))
+                        .line_height(relative(LEADING))
+                        .children(head)
+                        .child(
+                            div()
+                                .debug_selector(move || format!("message-content {content_id}"))
+                                .min_w_0()
+                                .whitespace_normal()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .text_color(colors.fg)
+                                .children(self.body),
+                        )
+                        .children(self.footer.map(|footer| div().pt_1().child(footer)))
+                        .children(actions.map(|actions| {
+                            div().w_full().flex().justify_end().pt_1().child(actions)
+                        })),
+                )
+                .into_any_element();
         let row = match self.on_swipe_reply {
             Some(on_swipe_reply) => SwipeableListItem::new((self.id.clone(), "swipe"), row)
                 .action(

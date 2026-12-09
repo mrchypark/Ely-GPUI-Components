@@ -96,6 +96,7 @@ pub struct ConversationItem {
     on_rename: Option<OnKey>,
     on_pin: Option<OnKey>,
     on_delete: Option<OnKey>,
+    disabled: bool,
 }
 
 impl ConversationItem {
@@ -108,6 +109,7 @@ impl ConversationItem {
             on_rename: None,
             on_pin: None,
             on_delete: None,
+            disabled: false,
         }
     }
 
@@ -134,6 +136,11 @@ impl ConversationItem {
         self.on_rename = Some(Rc::new(on_rename));
         self.on_pin = Some(Rc::new(on_pin));
         self.on_delete = Some(Rc::new(on_delete));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -169,9 +176,12 @@ impl RenderOnce for ConversationItem {
             }
             _ => None,
         };
-        let select = self.on_select;
-        let pressable = select.is_some() || menu.is_some();
+        let select = (!self.disabled).then_some(self.on_select).flatten();
+        let pressable = !self.disabled && (select.is_some() || menu.is_some());
         let focus = tab_stop((self.id.clone(), "focus").into(), pressable, window, cx);
+        if self.disabled && focus.contains_focused(window, cx) {
+            window.blur(cx);
+        }
         let shown = self.active || focus.contains_focused(window, cx);
         let theme = cx.theme();
         let colors = theme.colors.clone();
@@ -180,7 +190,7 @@ impl RenderOnce for ConversationItem {
             .id(self.id.clone())
             .debug_selector(move || format!("conversation-row {row_id}"))
             .group(group.clone())
-            .track_focus(&focus)
+            .when(pressable, |row| row.track_focus(&focus))
             .flex()
             .items_center()
             .gap_1()
@@ -242,7 +252,8 @@ impl RenderOnce for ConversationItem {
                             })
                             .child(
                                 OverflowMenu::new((self.id.clone(), "menu"), menu)
-                                    .tooltip("Conversation actions"),
+                                    .tooltip("Conversation actions")
+                                    .disabled(self.disabled),
                             ),
                     )
             }))
@@ -259,6 +270,9 @@ pub struct ConversationList {
     today: Date,
     on_select: Option<OnKey>,
     actions: Option<(OnKey, OnKey, OnKey)>,
+    caller_groups: Option<Vec<(SharedString, Vec<SharedString>)>>,
+    hide_date_groups: Vec<SharedString>,
+    disabled: bool,
 }
 
 impl ConversationList {
@@ -276,6 +290,9 @@ impl ConversationList {
             today,
             on_select: None,
             actions: None,
+            caller_groups: None,
+            hide_date_groups: Vec::new(),
+            disabled: false,
         }
     }
 
@@ -306,18 +323,83 @@ impl ConversationList {
         self.actions = Some((Rc::new(on_rename), Rc::new(on_pin), Rc::new(on_delete)));
         self
     }
+
+    /// Uses the caller's supplied section labels and item order.
+    pub fn caller_groups<I, L>(mut self, groups: I) -> Self
+    where
+        I: IntoIterator<Item = (L, Vec<SharedString>)>,
+        L: Into<SharedString>,
+    {
+        self.caller_groups = Some(
+            groups
+                .into_iter()
+                .map(|(label, keys)| (label.into(), keys))
+                .collect(),
+        );
+        self
+    }
+
+    /// Omits generated date headings when the caller did not provide a timestamp.
+    pub fn hide_date_groups(mut self, keys: impl IntoIterator<Item = SharedString>) -> Self {
+        self.hide_date_groups = keys.into_iter().collect();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for ConversationList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
-        let groups = grouped(
-            &self.conversations,
-            &self.query,
-            self.today,
-            &system_zone("conversation list"),
-        );
+        let groups = match self.caller_groups {
+            Some(groups) => groups
+                .into_iter()
+                .map(|(label, keys)| {
+                    let items = keys
+                        .into_iter()
+                        .filter_map(|key| {
+                            self.conversations.iter().position(|item| item.key == key)
+                        })
+                        .filter(|ix| matches(&self.conversations[*ix].title, &self.query))
+                        .collect();
+                    (label.to_string(), items)
+                })
+                .filter(|(_, items): &(String, Vec<usize>)| !items.is_empty())
+                .collect(),
+            None if self.hide_date_groups.is_empty() => grouped(
+                &self.conversations,
+                &self.query,
+                self.today,
+                &system_zone("conversation list"),
+            ),
+            None => {
+                let zone = system_zone("conversation list");
+                let mut kept: Vec<usize> = (0..self.conversations.len())
+                    .filter(|ix| matches(&self.conversations[*ix].title, &self.query))
+                    .collect();
+                kept.sort_by_key(|ix| std::cmp::Reverse(self.conversations[*ix].at));
+                kept.into_iter()
+                    .fold(Vec::<(String, Vec<usize>)>::new(), |mut groups, ix| {
+                        let name = if self.hide_date_groups.contains(&self.conversations[ix].key) {
+                            String::new()
+                        } else {
+                            group_name(
+                                self.conversations[ix].at.to_zoned(zone.clone()).date(),
+                                self.today,
+                            )
+                        };
+                        match groups.last_mut() {
+                            Some((last, items)) if *last == name => items.push(ix),
+                            _ => groups.push((name, vec![ix])),
+                        }
+                        groups
+                    })
+            }
+        };
         let empty = groups.is_empty();
         div()
             .id(self.id.clone())
@@ -345,15 +427,17 @@ impl RenderOnce for ConversationList {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .px_2()
-                            .pb_1()
-                            .text_size(theme.text_size(TextSize::Xs))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.fg_subtle)
-                            .child(name),
-                    )
+                    .when(!name.is_empty(), |group| {
+                        group.child(
+                            div()
+                                .px_2()
+                                .pb_1()
+                                .text_size(theme.text_size(TextSize::Xs))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.fg_subtle)
+                                .child(name),
+                        )
+                    })
                     .children(items.into_iter().map(|ix| {
                         let conversation = self.conversations[ix].clone();
                         let active = self.active.as_ref() == Some(&conversation.key);
@@ -361,7 +445,8 @@ impl RenderOnce for ConversationList {
                             (self.id.clone(), format!("item-{}", conversation.key)),
                             conversation,
                         )
-                        .active(active);
+                        .active(active)
+                        .disabled(self.disabled);
                         let item = match self.on_select.clone() {
                             Some(select) => {
                                 item.on_select(move |key, window, cx| select(key, window, cx))
@@ -382,57 +467,5 @@ impl RenderOnce for ConversationList {
 }
 
 #[cfg(test)]
-mod tests {
-    use jiff::{ToSpan, civil::date};
-
-    use super::*;
-
-    fn conversation(key: &str, days_ago: i64, pinned: bool) -> Conversation {
-        let noon = date(2026, 9, 26)
-            .at(12, 0, 0, 0)
-            .to_zoned(TimeZone::UTC)
-            .expect("noon exists");
-        Conversation {
-            key: key.to_string().into(),
-            title: format!("About {key}").into(),
-            at: (noon - days_ago.days()).timestamp(),
-            pinned,
-        }
-    }
-
-    #[test]
-    fn days_name_their_groups() {
-        let today = date(2026, 9, 26);
-        assert_eq!(group_name(today, today), "Today");
-        assert_eq!(group_name(date(2026, 9, 25), today), "Yesterday");
-        assert_eq!(group_name(date(2026, 9, 21), today), "Previous 7 days");
-        assert_eq!(group_name(date(2026, 9, 1), today), "Previous 30 days");
-        assert_eq!(group_name(date(2026, 3, 4), today), "March");
-        assert_eq!(group_name(date(2025, 12, 31), today), "December 2025");
-    }
-
-    #[test]
-    fn pinned_come_first_then_each_day_newest_first() {
-        let all = [
-            conversation("lift", 0, false),
-            conversation("gamma", 3, true),
-            conversation("dark", 1, false),
-            conversation("type", 0, false),
-        ];
-        let groups = grouped(&all, "", date(2026, 9, 26), &TimeZone::UTC);
-        let names: Vec<(&str, Vec<usize>)> = groups
-            .iter()
-            .map(|(name, items)| (name.as_str(), items.clone()))
-            .collect();
-        assert_eq!(
-            names,
-            [
-                ("Pinned", vec![1]),
-                ("Today", vec![0, 3]),
-                ("Yesterday", vec![2])
-            ]
-        );
-        let found = grouped(&all, "ABOUT dark", date(2026, 9, 26), &TimeZone::UTC);
-        assert_eq!(found, [("Yesterday".to_string(), vec![2])]);
-    }
-}
+#[path = "conversations_tests.rs"]
+mod tests;

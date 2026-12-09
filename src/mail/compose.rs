@@ -91,6 +91,7 @@ pub struct MailComposer {
     on_discard: Option<Run>,
     on_attach: Option<Run>,
     on_remove: Option<OnValue>,
+    disabled: bool,
 }
 
 impl MailComposer {
@@ -108,6 +109,7 @@ impl MailComposer {
             on_discard: None,
             on_attach: None,
             on_remove: None,
+            disabled: false,
         }
     }
 
@@ -179,6 +181,12 @@ impl MailComposer {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    /// Shows the draft without allowing recipient, text, attachment, or send changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for MailComposer {
@@ -217,6 +225,8 @@ impl RenderOnce for MailComposer {
         let now = state.read(cx);
         let (to, cc, bcc, copies) = (now.to.clone(), now.cc.clone(), now.bcc.clone(), now.copies);
         let (subject, body) = (now.subject.clone(), now.body.clone());
+        subject.update(cx, |input, cx| input.set_disabled(self.disabled, cx));
+        body.update(cx, |input, cx| input.set_disabled(self.disabled, cx));
         let can_send = ready(&to, &cc, &bcc);
         let choices: Vec<Choice> = self
             .contacts
@@ -229,6 +239,9 @@ impl RenderOnce for MailComposer {
             let owner = state.clone();
             div()
                 .debug_selector(move || format!("composer-{label}"))
+                .w_full()
+                .min_w_0()
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -246,6 +259,7 @@ impl RenderOnce for MailComposer {
                             .placeholder("Add people")
                             .check(is_email)
                             .suggestions(choices.clone())
+                            .disabled(self.disabled)
                             .on_change(move |next, _, cx| {
                                 log::info!("mail composer: {label} holds {}", next.len());
                                 owner.update(cx, |composing, cx| {
@@ -265,6 +279,7 @@ impl RenderOnce for MailComposer {
             Button::new((self.id.clone(), "copies"), "Cc Bcc")
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(self.disabled)
                 .on_click(move |_, _, cx| {
                     log::info!("mail composer: shows Cc and Bcc");
                     showing.update(cx, |composing, cx| {
@@ -277,7 +292,8 @@ impl RenderOnce for MailComposer {
             let chip = AttachmentChip::new(
                 (self.id.clone(), format!("file-{}", file.key)),
                 file.clone(),
-            );
+            )
+            .disabled(self.disabled);
             match self.on_remove.clone() {
                 Some(remove) => {
                     let key = file.key.clone();
@@ -292,7 +308,7 @@ impl RenderOnce for MailComposer {
         });
         let sending = state.clone();
         let send = ScheduleSend::new((self.id.clone(), "send"))
-            .disabled(!can_send)
+            .disabled(self.disabled || !can_send)
             .when_some(self.zone.clone(), |send, zone| send.zone(zone))
             .when_some(self.on_send.clone(), |send, on_send| {
                 send.on_send(move |window, cx| {
@@ -314,6 +330,7 @@ impl RenderOnce for MailComposer {
             IconButton::new((self.id.clone(), "attach"), IconName::Paperclip)
                 .variant(ButtonVariant::Ghost)
                 .tooltip("Attach files")
+                .disabled(self.disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("mail composer: attach");
                     attach(window, cx)
@@ -323,6 +340,7 @@ impl RenderOnce for MailComposer {
             IconButton::new((self.id.clone(), "discard"), IconName::Trash2)
                 .variant(ButtonVariant::Ghost)
                 .tooltip("Discard")
+                .disabled(self.disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("mail composer: discard");
                     discard(window, cx)
@@ -330,6 +348,9 @@ impl RenderOnce for MailComposer {
         });
         div()
             .debug_selector(|| "mail-composer".into())
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_3()

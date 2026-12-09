@@ -18,6 +18,7 @@ pub struct LocationPicker {
     map: MapView,
     format: CoordFormat,
     on_pick: Option<OnPick>,
+    disabled: bool,
 }
 
 impl LocationPicker {
@@ -28,6 +29,7 @@ impl LocationPicker {
             map,
             format: CoordFormat::default(),
             on_pick: None,
+            disabled: false,
         }
     }
 
@@ -38,6 +40,12 @@ impl LocationPicker {
 
     pub fn on_pick(mut self, handler: impl Fn(LatLon, &mut Window, &mut App) + 'static) -> Self {
         self.on_pick = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows coordinates but prevents moving the map and copying the current place.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -51,10 +59,13 @@ impl RenderOnce for LocationPicker {
         );
         let local = use_seeded((self.id.clone(), "pick"), self.map.viewport, window, cx);
         let view = local.read(cx).value;
-        let on_pick = self.on_pick;
+        let (on_pick, disabled) = (self.on_pick, self.disabled);
         let mut map = self.map;
         map.viewport = view;
         map.on_viewport = Some(Rc::new(move |next, window, cx| {
+            if disabled {
+                return;
+            }
             local.update(cx, |local, cx| {
                 local.value = next;
                 cx.notify();
@@ -80,6 +91,10 @@ impl RenderOnce for LocationPicker {
                         .child(Icon::new(IconName::Crosshair).size(IconSize::Lg).color(fg)),
                 ),
             )
-            .child(CoordinateDisplay::new((self.id, "place"), view.center).format(self.format))
+            .child(
+                CoordinateDisplay::new((self.id, "place"), view.center)
+                    .format(self.format)
+                    .disabled(disabled),
+            )
     }
 }

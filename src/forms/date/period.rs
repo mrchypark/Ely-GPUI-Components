@@ -178,6 +178,8 @@ struct Periods {
     placeholder: &'static str,
     seed: i16,
     step: i16,
+    min_page: i16,
+    max_page: i16,
     build: Rc<dyn Fn(i16) -> Page>,
     pick: PickPeriod,
 }
@@ -186,6 +188,7 @@ struct Periods {
 fn period_picker(
     id: ElementId,
     periods: Periods,
+    disabled: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -194,6 +197,8 @@ fn period_picker(
         placeholder,
         seed,
         step,
+        min_page,
+        max_page,
         build,
         pick,
     } = periods;
@@ -208,7 +213,7 @@ fn period_picker(
             shown,
             placeholder: placeholder.into(),
             size: ControlSize::default(),
-            disabled: false,
+            disabled,
         },
         move |close, anchor, window, cx| {
             let shown = page.read(cx).value;
@@ -216,7 +221,9 @@ fn period_picker(
                 let page = page.clone();
                 Rc::new(move |by, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.value += by * step;
+                        page.value = (i32::from(page.value) + i32::from(by) * i32::from(step))
+                            .clamp(i32::from(min_page), i32::from(max_page))
+                            as i16;
                         cx.notify();
                     })
                 })
@@ -267,6 +274,7 @@ pub struct MonthPicker {
     value: Option<(i16, i8)>,
     today: Option<Date>,
     on_change: Option<OnPeriod>,
+    disabled: bool,
 }
 
 impl MonthPicker {
@@ -276,10 +284,16 @@ impl MonthPicker {
             value,
             today: None,
             on_change: None,
+            disabled: false,
         }
     }
 
     /// The date treated as now. Defaults to the system's date.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn today(mut self, date: Date) -> Self {
         self.today = Some(date);
         self
@@ -304,6 +318,8 @@ impl RenderOnce for MonthPicker {
             placeholder: "Pick a month",
             seed: value.map_or(now.year(), |(year, _)| year),
             step: 1,
+            min_page: i16::MIN,
+            max_page: i16::MAX,
             build: Rc::new(move |year| Page {
                 title: year.to_string(),
                 cells: MONTHS.iter().map(|month| month.to_string()).collect(),
@@ -320,7 +336,7 @@ impl RenderOnce for MonthPicker {
                 }
             }),
         };
-        period_picker(self.id, periods, window, cx)
+        period_picker(self.id, periods, self.disabled, window, cx)
     }
 }
 
@@ -346,6 +362,7 @@ pub struct QuarterPicker {
     value: Option<(i16, i8)>,
     today: Option<Date>,
     on_change: Option<OnPeriod>,
+    disabled: bool,
 }
 
 impl QuarterPicker {
@@ -355,10 +372,16 @@ impl QuarterPicker {
             value,
             today: None,
             on_change: None,
+            disabled: false,
         }
     }
 
     /// The date treated as now. Defaults to the system's date.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn today(mut self, date: Date) -> Self {
         self.today = Some(date);
         self
@@ -383,6 +406,8 @@ impl RenderOnce for QuarterPicker {
             placeholder: "Pick a quarter",
             seed: value.map_or(now.year(), |(year, _)| year),
             step: 1,
+            min_page: i16::MIN,
+            max_page: i16::MAX,
             build: Rc::new(move |year| Page {
                 title: year.to_string(),
                 cells: (1..=4).map(|quarter| format!("Q{quarter}")).collect(),
@@ -399,82 +424,11 @@ impl RenderOnce for QuarterPicker {
                 }
             }),
         };
-        period_picker(self.id, periods, window, cx)
+        period_picker(self.id, periods, self.disabled, window, cx)
     }
 }
 
 /// Twelve years to a page. The value is a year.
-#[derive(IntoElement)]
-pub struct YearPicker {
-    id: ElementId,
-    value: Option<i16>,
-    today: Option<Date>,
-    on_change: Option<OnYear>,
-}
-
-impl YearPicker {
-    pub fn new(id: impl Into<ElementId>, value: Option<i16>) -> Self {
-        Self {
-            id: id.into(),
-            value,
-            today: None,
-            on_change: None,
-        }
-    }
-
-    pub fn today(mut self, date: Date) -> Self {
-        self.today = Some(date);
-        self
-    }
-
-    pub fn on_change(mut self, handler: impl Fn(i16, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
-}
-
-/// The first year of the twelve-year page holding `year`.
-pub(crate) fn page_of(year: i16) -> i16 {
-    year - year.rem_euclid(12)
-}
-
-impl RenderOnce for YearPicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (value, now) = (self.value, today(self.today).year());
-        let on_change = self.on_change;
-        let periods = Periods {
-            shown: value.map(|year| year.to_string().into()),
-            placeholder: "Pick a year",
-            seed: page_of(value.unwrap_or(now)),
-            step: 12,
-            build: Rc::new(move |first| Page {
-                title: format!("{first} \u{2013} {}", first + 11),
-                cells: (first..first + 12).map(|year| year.to_string()).collect(),
-                chosen: value
-                    .and_then(|year| (first..first + 12).position(|candidate| candidate == year)),
-                now: (first..first + 12).position(|candidate| candidate == now),
-                columns: 3,
-            }),
-            pick: Rc::new(move |first, ix, window, cx| {
-                let year = first + ix as i16;
-                log::info!("year picker: {year}");
-                if let Some(on_change) = &on_change {
-                    on_change(year, window, cx);
-                }
-            }),
-        };
-        period_picker(self.id, periods, window, cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::page_of;
-
-    #[test]
-    fn twelve_year_pages_start_on_a_multiple_of_twelve() {
-        assert_eq!(page_of(2026), 2016);
-        assert_eq!(page_of(2028), 2028);
-        assert_eq!(page_of(-5), -12);
-    }
-}
+#[path = "period_year.rs"]
+mod year;
+pub use year::YearPicker;

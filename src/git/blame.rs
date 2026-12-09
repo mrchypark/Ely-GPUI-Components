@@ -2,13 +2,14 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div, prelude::*,
-    relative, uniform_list,
+    ScrollDelta, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div,
+    prelude::*, relative, uniform_list,
 };
 
 use crate::{
     data_display::Avatar,
     editor::code_colors,
+    forms::A11yDisabled,
     primitives::FocusRing,
     theme::{ActiveTheme, AvatarSize, TextSize},
     typography::{Ellipsis, LEADING},
@@ -74,6 +75,7 @@ pub struct BlameView {
     blames: Vec<Blame>,
     current: Option<usize>,
     on_commit: Option<OnCommit>,
+    disabled: bool,
 }
 
 impl BlameView {
@@ -110,6 +112,7 @@ impl BlameView {
             blames,
             current: None,
             on_commit: None,
+            disabled: false,
         }
     }
 
@@ -126,11 +129,19 @@ impl BlameView {
         self.on_commit = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for BlameView {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let compact = theme.touch_mode
+            && window.viewport_size().width
+                < theme.touch_compact_width().max(window.rem_size() * 37.5);
         let frame = div()
             .size_full()
             .font_family(theme.mono_family.clone())
@@ -143,6 +154,7 @@ impl RenderOnce for BlameView {
             blames,
             current,
             on_commit,
+            disabled,
         } = self;
         let lines: Rc<Vec<SharedString>> =
             Rc::new(code.lines().map(|line| line.to_string().into()).collect());
@@ -167,10 +179,14 @@ impl RenderOnce for BlameView {
                         .map(|blame| 1.0 - blame.age.clamp(0.0, 1.0) * 0.8);
                     let gutter = div()
                         .id((id.clone(), format!("gutter-{line}")))
-                        .flex_none()
-                        .w_80()
-                        .h_full()
                         .flex()
+                        .when(!compact, |gutter| gutter.flex_none().w_80().h_full())
+                        .when(compact, |gutter| {
+                            gutter
+                                .w_full()
+                                .h(theme.avatar_size(AvatarSize::Xs))
+                                .min_w_0()
+                        })
                         .items_center()
                         .gap_2()
                         .px_2()
@@ -190,13 +206,21 @@ impl RenderOnce for BlameView {
                                 .collect::<Vec<&str>>()
                                 .join(", ")
                                 .into();
-                            let pick = on_commit.clone();
+                            let pick = (!disabled).then(|| on_commit.clone()).flatten();
                             let commit = blame.commit.clone();
-                            gutter
+                            let secondary: SharedString = [&blame.when, &blame.subject]
+                                .into_iter()
+                                .filter(|part| !part.is_empty())
+                                .map(|part| part.as_ref())
+                                .collect::<Vec<&str>>()
+                                .join(" · ")
+                                .into();
+                            let gutter = gutter
+                                .role(Role::Button)
+                                .aria_label(said)
+                                .debug_selector(move || format!("git-blame-commit-{line}"))
                                 .when_some(pick, |gutter, pick| {
                                     gutter
-                                        .role(Role::Button)
-                                        .aria_label(said)
                                         .tab_index(0)
                                         .border_1()
                                         .border_color(gpui::transparent_black())
@@ -206,45 +230,115 @@ impl RenderOnce for BlameView {
                                         .on_click(move |_, window, cx| pick(&commit, window, cx))
                                 })
                                 .child(
-                                    Avatar::new(
-                                        (id.clone(), format!("author-{line}")),
-                                        blame.author.clone(),
-                                    )
-                                    .size(AvatarSize::Xs),
+                                    div().flex_none().child(
+                                        Avatar::new(
+                                            (id.clone(), format!("author-{line}")),
+                                            blame.author.clone(),
+                                        )
+                                        .size(AvatarSize::Xs),
+                                    ),
                                 )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.fg)
-                                        .child(blame.author.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(colors.fg_subtle)
-                                        .child(blame.when.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_color(colors.fg_muted)
-                                        .child(Ellipsis::new(blame.subject.clone())),
-                                )
+                                .when(compact, |gutter| {
+                                    gutter
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("git-blame-author-{line}")
+                                                })
+                                                .flex_1()
+                                                .min_w_0()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.fg)
+                                                .child(Ellipsis::new(blame.author.clone())),
+                                        )
+                                        .child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("git-blame-metadata-{line}")
+                                                })
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_color(colors.fg_muted)
+                                                .child(Ellipsis::new(secondary)),
+                                        )
+                                })
+                                .when(!compact, |gutter| {
+                                    gutter
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.fg)
+                                                .child(blame.author.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(colors.fg_subtle)
+                                                .child(blame.when.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_color(colors.fg_muted)
+                                                .child(Ellipsis::new(blame.subject.clone())),
+                                        )
+                                });
+                            if disabled {
+                                A11yDisabled::new(gutter).into_any_element()
+                            } else {
+                                gutter.into_any_element()
+                            }
                         }
-                        None => gutter,
+                        None => gutter.into_any_element(),
                     };
                     let text = lines[line].clone();
                     let styles = code_colors(&text, cx);
+                    let code_width =
+                        theme.text_size(TextSize::Xs) * (text.chars().count() as f32 * 0.62);
+                    let number = div()
+                        .debug_selector(move || format!("git-blame-line-number-{line}"))
+                        .flex_none()
+                        .w(theme.text_size(TextSize::Xs) * (digits as f32 * 0.62))
+                        .text_right()
+                        .text_color(colors.fg_subtle)
+                        .child((line + 1).to_string());
+                    let code = div()
+                        .id((id.clone(), format!("code-scroll-{line}")))
+                        .debug_selector(move || format!("git-blame-code-{line}"))
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .restrict_scroll_to_axis()
+                        .on_scroll(|event, _, cx| {
+                            let horizontal = match event.delta {
+                                ScrollDelta::Pixels(delta) => delta.x.abs() > delta.y.abs(),
+                                ScrollDelta::Lines(delta) => delta.x.abs() > delta.y.abs(),
+                            };
+                            if horizontal {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .whitespace_nowrap()
+                        .child(
+                            div()
+                                .debug_selector(move || format!("git-blame-code-content-{line}"))
+                                .flex_none()
+                                .min_w(code_width)
+                                .whitespace_nowrap()
+                                .child(StyledText::new(text.clone()).with_highlights(styles)),
+                        );
                     div()
                         .id((id.clone(), format!("line-{line}")))
+                        .debug_selector(move || format!("git-blame-row-{line}"))
                         .role(Role::Label)
                         .aria_label(SharedString::from(format!("{} {text}", line + 1)))
                         .w_full()
                         .flex()
-                        .items_center()
-                        .gap_3()
+                        .when(compact, |row| row.flex_col())
+                        .when(!compact, |row| row.items_center().gap_3())
                         .border_t_1()
                         .border_color(if head && line > 0 {
                             colors.border
@@ -257,19 +351,21 @@ impl RenderOnce for BlameView {
                         .child(gutter)
                         .child(
                             div()
-                                .flex_none()
-                                .w(theme.text_size(TextSize::Xs) * (digits as f32 * 0.62))
-                                .text_right()
-                                .text_color(colors.fg_subtle)
-                                .child((line + 1).to_string()),
+                                .flex()
+                                .min_w_0()
+                                .when(compact, |code| code.w_full())
+                                .when(!compact, |code| code.flex_1())
+                                .gap_3()
+                                .child(number)
+                                .child(code),
                         )
-                        .child(StyledText::new(text).with_highlights(styles))
                         .when_some(blame.filter(|_| current == Some(line)), |row, blame| {
                             row.child(GitBlameAnnotation::new(blame))
                         })
                 })
                 .collect()
         })
+        .debug_selector(|| "git-blame-lines".into())
         .size_full();
         frame.child(list)
     }

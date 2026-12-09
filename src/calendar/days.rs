@@ -37,6 +37,7 @@ pub struct CalendarDays<const DAYS: usize> {
     on_resize: Option<OnResize>,
     on_event: Option<OnValue>,
     on_step: Option<OnDay>,
+    disabled: bool,
 }
 
 impl<const DAYS: usize> CalendarDays<DAYS> {
@@ -57,6 +58,7 @@ impl<const DAYS: usize> CalendarDays<DAYS> {
             on_resize: None,
             on_event: None,
             on_step: None,
+            disabled: false,
         }
     }
 
@@ -108,6 +110,12 @@ impl<const DAYS: usize> CalendarDays<DAYS> {
     /// Gets the first day shown after each step.
     pub fn on_step(mut self, handler: impl Fn(Date, &mut Window, &mut App) + 'static) -> Self {
         self.on_step = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows the days without allowing navigation or event changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -214,8 +222,11 @@ impl<const DAYS: usize> RenderOnce for CalendarDays<DAYS> {
             .map(|ix| shown.checked_add(ix.days()).expect("a day follows"))
             .collect();
         let step: Step = {
-            let (id, on_step) = (self.id.clone(), self.on_step.clone());
+            let (id, on_step, disabled) = (self.id.clone(), self.on_step.clone(), self.disabled);
             Rc::new(move |by, window, cx| {
+                if disabled {
+                    return;
+                }
                 let next = match by {
                     0 => Self::first(today),
                     by => match super::stepped(
@@ -262,13 +273,15 @@ impl<const DAYS: usize> RenderOnce for CalendarDays<DAYS> {
             self.events.clone(),
         )
         .zone(zone.clone())
-        .gutters(zones.len());
+        .gutters(zones.len())
+        .disabled(self.disabled);
         let whole = match self.on_event.clone() {
             Some(on_event) => whole.on_event(move |key, window, cx| on_event(key, window, cx)),
             None => whole,
         };
-        let mut grid =
-            TimeGrid::new((self.id.clone(), "grid"), days.clone(), self.events).zone(zone);
+        let mut grid = TimeGrid::new((self.id.clone(), "grid"), days.clone(), self.events)
+            .zone(zone)
+            .disabled(self.disabled);
         grid.now = self.now;
         grid.overlay = self.overlay;
         grid.on_create = self.on_create;
@@ -279,7 +292,7 @@ impl<const DAYS: usize> RenderOnce for CalendarDays<DAYS> {
             .flex()
             .flex_col()
             .gap_3()
-            .child(head(&self.id, title, back, on, step, cx))
+            .child(head(&self.id, title, back, on, self.disabled, step, cx))
             .child(
                 div()
                     .flex_1()

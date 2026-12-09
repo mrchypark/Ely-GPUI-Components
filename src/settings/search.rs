@@ -46,6 +46,7 @@ pub struct SettingsSearch {
     id: ElementId,
     entries: Vec<SettingEntry>,
     search: Entity<TextInput>,
+    disabled: bool,
     on_pick: OnKey,
 }
 
@@ -61,13 +62,22 @@ impl SettingsSearch {
             id: id.into(),
             entries: entries.into_iter().collect(),
             search: search.clone(),
+            disabled: false,
             on_pick: Rc::new(on_pick),
         }
+    }
+
+    /// Shows the current query without allowing input or result activation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for SettingsSearch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.search
+            .update(cx, |input, cx| input.set_disabled(self.disabled, cx));
         let on_pick = self.on_pick;
         let query = self.search.read(cx).text().trim().to_string();
         let theme = cx.theme();
@@ -86,7 +96,8 @@ impl RenderOnce for SettingsSearch {
                         (self.id.clone(), format!("found-{}", entry.key)),
                         entry.name.clone(),
                     )
-                    .description(entry.section.clone()),
+                    .description(entry.section.clone())
+                    .disabled(self.disabled),
                 )
             },
         );
@@ -95,7 +106,7 @@ impl RenderOnce for SettingsSearch {
             .flex_col()
             .gap_2()
             .child(Input::new(&self.search).prefix(Icon::new(IconName::Search).size(IconSize::Sm)))
-            .children((!found.is_empty()).then(|| {
+            .children((!self.disabled && !found.is_empty()).then(|| {
                 list.on_activate(move |key, window, cx| {
                     log::info!("settings search: go to {key}");
                     on_pick(key, window, cx);

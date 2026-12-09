@@ -2,6 +2,7 @@ use gpui::{
     App, Context, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Render,
     Styled, TestAppContext, Window, div, px,
 };
+use serde_json::Value;
 use web_time::Instant;
 
 use super::{press, settle, setup, tab_to};
@@ -75,6 +76,79 @@ fn the_call_controls_each_ask_their_own(cx: &mut TestAppContext) {
     assert_eq!(
         asked(&host, cx),
         ["mic false", "camera false", "share true", "leave"]
+    );
+}
+
+#[gpui::test]
+fn disabled_call_controls_remain_visible_ax_disabled_and_inert(cx: &mut TestAppContext) {
+    let (host, cx) = call(
+        |owner| {
+            let (mic, camera, share, leave) = (owner.clone(), owner.clone(), owner.clone(), owner);
+            CallControls::new("disabled-controls")
+                .mic(true, move |on, _, cx| note(&mic, format!("mic {on}"), cx))
+                .camera(true, move |on, _, cx| {
+                    note(&camera, format!("camera {on}"), cx)
+                })
+                .share(false, move |on, _, cx| {
+                    note(&share, format!("share {on}"), cx)
+                })
+                .on_leave(move |_, cx| note(&leave, "leave".into(), cx))
+                .disabled(true)
+                .into_any_element()
+        },
+        cx,
+    );
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("a tree was captured")),
+    )
+    .expect("accessibility tree JSON");
+    let controls: Vec<_> = tree["nodes"]
+        .as_object()
+        .expect("accessibility nodes")
+        .values()
+        .filter(|node| {
+            matches!(
+                node["aria"]["label"].as_str(),
+                Some("Microphone" | "Camera" | "Share screen" | "Leave")
+            )
+        })
+        .map(|node| {
+            (
+                node["accesskit_id"]
+                    .as_str()
+                    .expect("control node ID")
+                    .parse::<u64>()
+                    .expect("numeric control node ID"),
+                node["aria"]["description"] == "Unavailable",
+                node["aria"]["on_action"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        controls.len(),
+        4,
+        "disabled controls remain visible: {tree}"
+    );
+    assert!(
+        controls.iter().all(|(_, disabled, actions)| {
+            *disabled
+                && !actions
+                    .iter()
+                    .any(|action| action == "Click" || action == "Focus")
+        }),
+        "disabled call semantics: {controls:?}"
+    );
+    assert!(!controls.is_empty());
+    assert!(controls.iter().all(|(_, disabled, actions)| {
+        *disabled && !actions.iter().any(|a| a == "Click" || a == "Focus")
+    }));
+    cx.run_until_parked();
+    assert!(
+        asked(&host, cx).is_empty(),
+        "disabled call controls must not emit callbacks"
     );
 }
 

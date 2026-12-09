@@ -50,14 +50,14 @@ impl Render for Pad {
         let view = cx.entity();
         div()
             .size_full()
-            .child(
-                SignaturePad::new("pad", self.strokes.clone()).on_change(move |next, _, cx| {
+            .child(SignaturePad::new("pad", self.strokes.clone()).on_change(
+                move |next, _, _, cx| {
                     view.update(cx, |view, cx| {
                         view.strokes = next.to_vec();
                         cx.notify();
                     })
-                }),
-            )
+                },
+            ))
     }
 }
 

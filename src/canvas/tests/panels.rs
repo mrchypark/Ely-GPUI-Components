@@ -1,9 +1,9 @@
-use gpui::{AnyElement, Entity, IntoElement, TestAppContext, VisualTestContext};
+use gpui::{AnyElement, Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext, hsla};
 
 use super::{Stage, said, say, settle, stage};
 use crate::canvas::{
-    AssetPanel, AutoLayout, AutoLayoutControls, ExportFormat, ExportPanel, ExportSetting, Flow,
-    Frame, LayerPanel, Place, Shape, ShapeKind,
+    AssetPanel, AutoLayout, AutoLayoutControls, ColorPanel, ExportFormat, ExportPanel,
+    ExportSetting, Flow, Frame, LayerPanel, Place, Shape, ShapeKind,
 };
 
 fn tab(stops: usize, cx: &mut VisualTestContext) {
@@ -51,6 +51,54 @@ fn space_on_the_top_layer_hides_it(cx: &mut TestAppContext) {
         ["shown [\"a\", \"b\"]"],
         "c paints last, so it heads the list"
     );
+}
+
+fn disabled_layers(_: &Stage, owner: Entity<Stage>) -> AnyElement {
+    let shapes = ["a", "b", "c"].map(|key| {
+        Shape::new(
+            key,
+            key.to_uppercase(),
+            ShapeKind::Rect,
+            Frame::new(0.0, 0.0, 10.0, 10.0),
+        )
+    });
+    LayerPanel::new("layers", shapes)
+        .disabled(true)
+        .on_show(move |keys, _, cx| {
+            let mut keys = keys.to_vec();
+            keys.sort();
+            say(&owner, format!("shown {keys:?}"), cx)
+        })
+        .into_any_element()
+}
+
+#[gpui::test]
+fn disabled_layers_keep_visibility_changes_inert(cx: &mut TestAppContext) {
+    let (host, cx) = stage(disabled_layers, cx);
+    tab(1, cx);
+    tap("space", cx);
+    assert!(said(&host, cx).is_empty());
+}
+
+fn disabled_color(_: &Stage, owner: Entity<Stage>) -> AnyElement {
+    ColorPanel::new("color", hsla(0.0, 0.8, 0.5, 1.0), move |_, _, cx| {
+        say(&owner, "changed".to_owned(), cx)
+    })
+    .swatches([("Blue", hsla(0.6, 0.8, 0.5, 1.0))])
+    .disabled(true)
+    .into_any_element()
+}
+
+#[gpui::test]
+fn disabled_color_panel_keeps_picker_and_swatches_inert(cx: &mut TestAppContext) {
+    let (host, cx) = stage(disabled_color, cx);
+    let hue = cx
+        .debug_bounds("color-picker-hue")
+        .expect("the disabled hue rail draws");
+    cx.simulate_click(hue.center(), Modifiers::none());
+    tab(1, cx);
+    tap("space", cx);
+    assert!(said(&host, cx).is_empty());
 }
 
 fn places(_: &Stage, owner: Entity<Stage>) -> AnyElement {

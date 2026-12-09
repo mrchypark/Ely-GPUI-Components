@@ -21,7 +21,11 @@ use self::{
     row::{Rows, draw},
 };
 use super::select::{Pick, picked};
-use crate::{forms::Editing, layout::seeded::use_seeded, primitives::tab_stop};
+use crate::{
+    forms::{A11yDisabled, Editing},
+    layout::seeded::use_seeded,
+    primitives::tab_stop,
+};
 
 type OnKeys = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
 type OnKey = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -65,6 +69,7 @@ pub struct Tree {
     on_load: Option<OnKey>,
     on_rename: Option<OnRename>,
     on_move: Option<OnMove>,
+    disabled: bool,
 }
 
 impl Tree {
@@ -83,6 +88,7 @@ impl Tree {
             on_load: None,
             on_rename: None,
             on_move: None,
+            disabled: false,
         }
     }
 
@@ -160,6 +166,12 @@ impl Tree {
         self.on_move = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the tree readable and scrollable without allowing local changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl Styled for Tree {
@@ -171,7 +183,8 @@ impl Styled for Tree {
 impl RenderOnce for Tree {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let focus = tab_stop((id.clone(), "focus").into(), true, window, cx);
+        let disabled = self.disabled;
+        let focus = tab_stop((id.clone(), "focus").into(), !disabled, window, cx);
         let opened = use_seeded((id.clone(), "open"), self.open, window, cx);
         let nav = window.use_keyed_state((id.clone(), "nav"), cx, |_, _| Nav::default());
         let editing = window.use_keyed_state((id.clone(), "rename"), cx, |_, _| Editing::default());
@@ -185,7 +198,10 @@ impl RenderOnce for Tree {
         let open: HashSet<SharedString> = opened.read(cx).value.iter().cloned().collect();
         let nodes = Rc::new(self.nodes);
         let shown = Rc::new(rows(&nodes, &open));
-        for row in shown.iter().filter(|row| row.shown == Shown::Loading) {
+        for row in shown
+            .iter()
+            .filter(|row| !disabled && row.shown == Shown::Loading)
+        {
             let key = shown[row.parent.expect("a wait has a parent")]
                 .key()
                 .cloned()
@@ -210,6 +226,9 @@ impl RenderOnce for Tree {
         let toggle: OnToggle = {
             let (opened, id) = (opened.clone(), id.clone());
             Rc::new(move |key, open, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!(
                     "tree {id:?}: {} {key}",
                     if open { "opened" } else { "closed" }
@@ -227,6 +246,9 @@ impl RenderOnce for Tree {
             let (nav, keys, selected, on_select) =
                 (nav.clone(), keys.clone(), selected.clone(), self.on_select);
             Rc::new(move |ix, how, window, cx| {
+                if disabled {
+                    return;
+                }
                 if keys[ix].is_empty() {
                     return;
                 }
@@ -255,6 +277,9 @@ impl RenderOnce for Tree {
             let (nodes, on_check) = (nodes.clone(), self.on_check);
             Rc::new(
                 move |key: &SharedString, window: &mut Window, cx: &mut App| {
+                    if disabled {
+                        return;
+                    }
                     let node = find(&nodes, key).expect("a checked row is a node");
                     let next = toggled(node, &checked);
                     if let Some(on_check) = &on_check {
@@ -263,11 +288,14 @@ impl RenderOnce for Tree {
                 },
             ) as OnKey
         });
-        let can_rename = self.on_rename.is_some();
+        let can_rename = !disabled && self.on_rename.is_some();
         let rename: OnRow = {
             let (nav, editing, shown, on_rename) =
                 (nav.clone(), editing.clone(), shown.clone(), self.on_rename);
             Rc::new(move |ix, window, cx| {
+                if disabled {
+                    return;
+                }
                 let (Some(on_rename), Shown::Node { key, label, .. }) =
                     (on_rename.clone(), &shown[ix].shown)
                 else {
@@ -289,19 +317,24 @@ impl RenderOnce for Tree {
         };
         let activate: OnRow = {
             let (shown, toggle, on_activate) = (shown.clone(), toggle.clone(), self.on_activate);
-            Rc::new(move |ix, window, cx| match &shown[ix].shown {
-                Shown::Node {
-                    key,
-                    opens: true,
-                    open,
-                    ..
-                } => toggle(key, !open, cx),
-                Shown::Node { key, .. } => {
-                    if let Some(on_activate) = &on_activate {
-                        on_activate(key, window, cx);
-                    }
+            Rc::new(move |ix, window, cx| {
+                if disabled {
+                    return;
                 }
-                Shown::Loading => {}
+                match &shown[ix].shown {
+                    Shown::Node {
+                        key,
+                        opens: true,
+                        open,
+                        ..
+                    } => toggle(key, !open, cx),
+                    Shown::Node { key, .. } => {
+                        if let Some(on_activate) = &on_activate {
+                            on_activate(key, window, cx);
+                        }
+                    }
+                    Shown::Loading => {}
+                }
             })
         };
         let scroll = nav.read(cx).scroll.clone();
@@ -321,19 +354,21 @@ impl RenderOnce for Tree {
             check: check.clone(),
             activate: activate.clone(),
             rename: can_rename.then(|| rename.clone()),
-            on_move: self.on_move,
+            on_move: (!disabled).then_some(self.on_move).flatten(),
+            disabled,
         };
         let list = uniform_list((id.clone(), "rows"), count, move |range, window, cx| {
             draw(&data, range, window, cx)
         })
         .track_scroll(&scroll)
         .size_full();
-        self.base
+        let tree = self
+            .base
             .id(self.id)
             .role(Role::Tree)
             .track_focus(&focus)
             .on_key_down(move |event, window, cx| {
-                if count == 0 || nav.read(cx).renaming.is_some() {
+                if disabled || count == 0 || nav.read(cx).renaming.is_some() {
                     return;
                 }
                 let at = nav.read(cx).cursor.min(count - 1);
@@ -369,6 +404,11 @@ impl RenderOnce for Tree {
                 }
                 cx.stop_propagation();
             })
-            .child(list)
+            .child(list);
+        if disabled {
+            A11yDisabled::new(tree).into_any_element()
+        } else {
+            tree.into_any_element()
+        }
     }
 }

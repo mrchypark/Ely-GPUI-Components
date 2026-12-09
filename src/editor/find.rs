@@ -68,6 +68,7 @@ pub struct FindWidget {
     on_replace: Option<OnBool>,
     on_toggle_replace: Option<OnBool>,
     on_close: Option<OnClose>,
+    disabled: bool,
 }
 
 impl FindWidget {
@@ -93,6 +94,7 @@ impl FindWidget {
             on_replace: None,
             on_toggle_replace: None,
             on_close: None,
+            disabled: false,
         }
     }
 
@@ -146,10 +148,26 @@ impl FindWidget {
         self.on_close = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps find controls visible while preventing text, option, step, replace, and close actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for FindWidget {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.find.read(cx).is_disabled() != self.disabled {
+            self.find
+                .update(cx, |field, cx| field.set_disabled(self.disabled, cx));
+        }
+        if let Some(replace) = &self.replace
+            && replace.read(cx).is_disabled() != self.disabled
+        {
+            replace.update(cx, |field, cx| field.set_disabled(self.disabled, cx));
+        }
+        let disabled = self.disabled;
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let options = self.options;
@@ -165,6 +183,7 @@ impl RenderOnce for FindWidget {
                 on,
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_toggle(move |on, window, cx| {
                 let mut next = options;
                 set(&mut next, on);
@@ -191,7 +210,7 @@ impl RenderOnce for FindWidget {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip(words)
-                .disabled(!enabled)
+                .disabled(disabled || !enabled)
                 .when_some(action, move |button, action| {
                     button.on_click(move |_, window, cx| action(value, window, cx))
                 })
@@ -230,7 +249,7 @@ impl RenderOnce for FindWidget {
                                 IconName::ChevronRight
                             },
                             "Toggle replace",
-                            true,
+                            !disabled,
                             Some(fold),
                             !showing,
                         )
@@ -279,7 +298,7 @@ impl RenderOnce for FindWidget {
                         "previous",
                         IconName::ArrowUp,
                         "Previous match",
-                        found,
+                        !disabled && found,
                         self.on_step.clone(),
                         false,
                     ))
@@ -287,7 +306,7 @@ impl RenderOnce for FindWidget {
                         "next",
                         IconName::ArrowDown,
                         "Next match",
-                        found,
+                        !disabled && found,
                         self.on_step.clone(),
                         true,
                     ))
@@ -295,6 +314,7 @@ impl RenderOnce for FindWidget {
                         IconButton::new((self.id.clone(), "close"), IconName::X)
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(disabled)
                             .tooltip("Close")
                             .on_click(move |_, window, cx| close(window, cx))
                     })),
@@ -315,7 +335,7 @@ impl RenderOnce for FindWidget {
                         Button::new((self.id.clone(), "replace"), "Replace")
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .disabled(!found)
+                            .disabled(disabled || !found)
                             .when_some(one, |button, one| {
                                 button.on_click(move |_, window, cx| one(false, window, cx))
                             }),
@@ -324,7 +344,7 @@ impl RenderOnce for FindWidget {
                         Button::new((self.id.clone(), "all"), "Replace all")
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .disabled(!found)
+                            .disabled(disabled || !found)
                             .when_some(all, |button, all| {
                                 button.on_click(move |_, window, cx| all(true, window, cx))
                             }),

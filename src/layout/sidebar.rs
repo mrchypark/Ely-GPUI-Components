@@ -58,18 +58,26 @@ impl RenderOnce for Sidebar {
             (width.generation, width.changed)
         };
         let theme = cx.theme();
-        let (wide, narrow) = (theme.sidebar_width(false), theme.sidebar_width(true));
+        // A navigation rail must remain usable when the window rem size follows dynamic type.
+        let (wide, narrow) = (
+            theme
+                .sidebar_width(false)
+                .to_pixels(gpui::Pixels::from(16.)),
+            theme.sidebar_width(true).to_pixels(gpui::Pixels::from(16.)),
+        );
         let duration = motion::duration(motion::BASE, cx);
         let column = div()
             .id(self.id)
             .flex()
             .flex_col()
             .flex_none()
+            .min_w_0()
             .h_full()
             .overflow_hidden()
             .border_r_1()
             .border_color(theme.colors.border)
             .bg(theme.colors.bg)
+            .debug_selector(|| "sidebar".into())
             .children(self.body);
         if generation == 0 || changed.elapsed() >= duration {
             return column

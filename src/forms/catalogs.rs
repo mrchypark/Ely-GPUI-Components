@@ -10,13 +10,17 @@ use isocountry::CountryCode;
 use super::{Choice, Combobox, TextInput, options::OnValue};
 use crate::theme::{ActiveTheme, TextSize};
 
-/// The flag emoji of a two-letter region code.
+/// The flag emoji of a two-letter ASCII region code, or the caller text otherwise.
 pub(crate) fn flag(region: &str) -> String {
-    region
-        .chars()
+    let letters = region.as_bytes();
+    if letters.len() != 2 || !letters.iter().all(u8::is_ascii_alphabetic) {
+        return region.to_owned();
+    }
+    letters
+        .iter()
         .map(|letter| {
-            assert!(letter.is_ascii_uppercase(), "region code {region:?}");
-            char::from_u32(0x1F1E6 + (letter as u32 - 'A' as u32)).expect("a regional indicator")
+            char::from_u32(0x1F1E6 + (letter.to_ascii_uppercase() as u32 - 'A' as u32))
+                .expect("an ASCII letter has a regional indicator")
         })
         .collect()
 }
@@ -182,6 +186,14 @@ mod tests {
     fn flags_come_from_region_letters() {
         assert_eq!(flag("CN"), "🇨🇳");
         assert_eq!(flag("US"), "🇺🇸");
+        assert_eq!(flag("us"), "🇺🇸");
+    }
+
+    #[test]
+    fn invalid_region_text_stays_visible_without_a_flag() {
+        for region in ["a", "é", "🌍", ""] {
+            assert_eq!(flag(region), region);
+        }
     }
 
     #[test]

@@ -106,6 +106,7 @@ pub struct TeamMemberTable {
     id: ElementId,
     members: Vec<Member>,
     roles: Vec<Role>,
+    disabled: bool,
     on_role: OnPair,
     on_remove: OnKey,
 }
@@ -124,15 +125,23 @@ impl TeamMemberTable {
             id: id.into(),
             members,
             roles,
+            disabled: false,
             on_role: Rc::new(on_role),
             on_remove: Rc::new(on_remove),
         }
+    }
+
+    /// Shows team members without allowing role or removal actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for TeamMemberTable {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let on_role = self.on_role;
         let on_remove = self.on_remove;
         let theme = cx.theme();
@@ -161,13 +170,15 @@ impl RenderOnce for TeamMemberTable {
                         self.roles.clone(),
                         member.role.clone(),
                         move |role, window, cx| set(&changed, role, window, cx),
-                    );
+                    )
+                    .disabled(disabled);
                     let button = ConfirmButton::new(
                         (id.clone(), format!("remove-{}", member.key)),
                         "Remove",
                         ConfirmMode::Twice,
                     )
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_confirm(move |window, cx| {
                         log::info!("team member table: remove {removed}");
                         drop(&removed, window, cx);
@@ -243,6 +254,7 @@ pub struct InvitationList {
     id: ElementId,
     invitations: Vec<Invitation>,
     roles: Vec<Role>,
+    disabled: bool,
     on_invite: OnPair,
     on_resend: OnKey,
     on_revoke: OnKey,
@@ -266,20 +278,31 @@ impl InvitationList {
             id: id.into(),
             invitations,
             roles,
+            disabled: false,
             on_invite: Rc::new(on_invite),
             on_resend: Rc::new(on_resend),
             on_revoke: Rc::new(on_revoke),
         }
+    }
+
+    /// Shows invitations without allowing invitation or management actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for InvitationList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let on_invite = self.on_invite;
         let on_resend = self.on_resend;
         let on_revoke = self.on_revoke;
         let email = field(&id, "email", "name@example.com", false, window, cx);
+        if email.read(cx).is_disabled() != disabled {
+            email.update(cx, |field, cx| field.set_disabled(disabled, cx));
+        }
         let first = self.roles[0].key.clone();
         let role = window.use_keyed_state((id.clone(), "role"), cx, move |_, _| first);
         let (address, chosen): (SharedString, SharedString) = (
@@ -287,7 +310,7 @@ impl RenderOnce for InvitationList {
             role.read(cx).clone(),
         );
         let offered = self.roles.iter().any(|role| role.key == chosen);
-        let ready = is_email(&address) && offered;
+        let ready = is_email(&address) && offered && !disabled;
         let clear = email.clone();
         let invite = Rc::new(move |window: &mut Window, cx: &mut App| {
             log::info!("invitation list: invite as {chosen}");
@@ -346,6 +369,7 @@ impl RenderOnce for InvitationList {
                                 )
                                 .variant(ButtonVariant::Ghost)
                                 .size(ControlSize::Sm)
+                                .disabled(disabled)
                                 .on_click(move |_, window, cx| {
                                     log::info!("invitation list: resend {again}");
                                     resend(&again, window, cx);
@@ -358,6 +382,7 @@ impl RenderOnce for InvitationList {
                                 )
                                 .variant(ButtonVariant::Ghost)
                                 .size(ControlSize::Sm)
+                                .disabled(disabled)
                                 .on_click(move |_, window, cx| {
                                     log::info!("invitation list: revoke {gone}");
                                     revoke(&gone, window, cx);
@@ -388,21 +413,26 @@ impl RenderOnce for InvitationList {
                             .min_w(theme.label_width())
                             .child(EmailInput::new(&email)),
                     )
-                    .child(div().w(theme.label_width()).child(RoleSelector::new(
-                        (id.clone(), "invite-role"),
-                        self.roles.clone(),
-                        role.read(cx).clone(),
-                        move |key, _, cx| {
-                            picked.update(cx, |role, cx| {
-                                *role = key.clone();
-                                cx.notify();
-                            })
-                        },
-                    )))
+                    .child(
+                        div().w(theme.label_width()).child(
+                            RoleSelector::new(
+                                (id.clone(), "invite-role"),
+                                self.roles.clone(),
+                                role.read(cx).clone(),
+                                move |key, _, cx| {
+                                    picked.update(cx, |role, cx| {
+                                        *role = key.clone();
+                                        cx.notify();
+                                    })
+                                },
+                            )
+                            .disabled(disabled),
+                        ),
+                    )
                     .child(
                         Button::new((id.clone(), "invite"), "Invite")
                             .variant(ButtonVariant::Primary)
-                            .disabled(!ready)
+                            .disabled(disabled || !ready)
                             .on_click(move |_, window, cx| invite(window, cx)),
                     ),
             )

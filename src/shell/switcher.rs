@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     Animation, AnimationExt, AnyWindowHandle, App, Bounds, ElementId, Entity, InteractiveElement,
-    IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement,
-    Styled, WeakEntity, Window, div, prelude::*,
+    IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*,
 };
 
 use super::WindowManager;
@@ -27,6 +27,43 @@ struct Switch {
 }
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+type Select = Rc<dyn Fn(&WindowSwitcherItem, &mut Window, &mut App)>;
+
+/// A caller-provided switcher choice. Supplying choices prevents host-window enumeration.
+#[derive(Clone)]
+pub struct WindowSwitcherItem {
+    pub value: SharedString,
+    pub label: SharedString,
+    pub description: Option<SharedString>,
+    pub action: Option<SharedString>,
+}
+
+impl WindowSwitcherItem {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            description: None,
+            action: None,
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn action(mut self, action: impl Into<SharedString>) -> Self {
+        self.action = Some(action.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+enum SwitcherEntry {
+    Managed(AnyWindowHandle, SharedString),
+    Declared(WindowSwitcherItem),
+}
 
 /// Lists managed windows over a scrim. Arrows or Tab move, Enter switches.
 #[derive(IntoElement)]
@@ -34,6 +71,12 @@ pub struct WindowSwitcher {
     id: ElementId,
     usable_bounds: Option<Bounds<Pixels>>,
     on_close: Close,
+    items: Option<Vec<WindowSwitcherItem>>,
+    on_select: Option<Select>,
+    title: Option<SharedString>,
+    description: Option<SharedString>,
+    hide_header: bool,
+    rtl: bool,
 }
 
 impl WindowSwitcher {
@@ -45,12 +88,49 @@ impl WindowSwitcher {
             id: id.into(),
             usable_bounds: None,
             on_close: Rc::new(on_close),
+            items: None,
+            on_select: None,
+            title: None,
+            description: None,
+            hide_header: false,
+            rtl: false,
         }
     }
 
     /// Current usable rectangle in logical window coordinates.
     pub fn usable_bounds(mut self, bounds: Bounds<Pixels>) -> Self {
         self.usable_bounds = Some(bounds);
+        self
+    }
+
+    /// Uses caller choices instead of managed OS windows; an empty list stays empty.
+    pub fn items(mut self, items: impl IntoIterator<Item = WindowSwitcherItem>) -> Self {
+        self.items = Some(items.into_iter().collect());
+        self
+    }
+
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(&WindowSwitcherItem, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+    pub fn hide_header(mut self, hide: bool) -> Self {
+        self.hide_header = hide;
+        self
+    }
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 }
@@ -68,8 +148,18 @@ fn step(state: &Entity<Switch>, by: isize, count: usize, cx: &mut App) {
 
 impl RenderOnce for WindowSwitcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let windows = WindowManager::windows(cx);
-        let count = windows.len();
+        let entries: Vec<SwitcherEntry> = self
+            .items
+            .clone()
+            .map(|items| items.into_iter().map(SwitcherEntry::Declared).collect())
+            .unwrap_or_else(|| {
+                WindowManager::windows(cx)
+                    .into_iter()
+                    .map(|(handle, title)| SwitcherEntry::Managed(handle, title))
+                    .collect()
+            });
+        let on_select = self.on_select.clone();
+        let count = entries.len();
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Switch::default());
         let area = tooltip_available(self.usable_bounds, cx.theme().touch_mode, window);
         if state.read(cx).suppressed {
@@ -114,11 +204,15 @@ impl RenderOnce for WindowSwitcher {
         };
         let theme = cx.theme();
         let colors = &theme.colors;
-        let rows: Vec<_> = windows
+        let rows: Vec<_> = entries
             .iter()
             .enumerate()
-            .map(|(ix, (handle, title))| {
-                let (handle, close) = (*handle, close.clone());
+            .map(|(ix, entry)| {
+                let (entry, close, on_select) = (entry.clone(), close.clone(), on_select.clone());
+                let (title, description) = match &entry {
+                    SwitcherEntry::Managed(_, title) => (title.clone(), None),
+                    SwitcherEntry::Declared(item) => (item.label.clone(), item.description.clone()),
+                };
                 div()
                     .id(("switch", ix))
                     .debug_selector(move || format!("window-switcher-row-{ix}"))
@@ -135,7 +229,15 @@ impl RenderOnce for WindowSwitcher {
                     .text_size(theme.text_size(TextSize::Base))
                     .when(ix == selected, |row| row.bg(colors.hover))
                     .cursor_pointer()
-                    .on_click(move |_, window, cx| switch_to(handle, &close, window, cx))
+                    .on_click(move |_, window, cx| match &entry {
+                        SwitcherEntry::Managed(handle, _) => switch_to(*handle, &close, window, cx),
+                        SwitcherEntry::Declared(item) => {
+                            if let Some(on_select) = &on_select {
+                                on_select(item, window, cx);
+                            }
+                            close(window, cx);
+                        }
+                    })
                     .child(
                         Icon::new(IconName::AppWindow)
                             .size(IconSize::Sm)
@@ -146,93 +248,113 @@ impl RenderOnce for WindowSwitcher {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(title.clone()),
+                            .child(title.clone())
+                            .children(description.map(Caption::new)),
                     )
             })
             .collect();
-        let handles: Vec<AnyWindowHandle> = windows.iter().map(|(handle, _)| *handle).collect();
+        let entries_for_keys = entries.clone();
         let (next, prev, keys, chosen) =
             (state.clone(), state.clone(), state.clone(), state.clone());
         let (close_keys, close_enter, close_scrim, close_button) =
             (close.clone(), close.clone(), close.clone(), close);
         let focus = takeover.read(cx).focus.clone();
-        let panel = div()
-            .id("window-switcher")
-            .debug_selector(|| "window-switcher-panel".into())
-            .track_focus(&focus)
-            .w(theme.sheet_size())
-            .when_some(area, |panel, area| {
-                panel
-                    .w(area
-                        .size
-                        .width
-                        .min(theme.sheet_size().to_pixels(window.rem_size())))
-                    .max_h(area.size.height)
-                    .overflow_hidden()
-            })
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .rounded(theme.radius(Radius::Xl))
-            .bg(colors.overlay)
-            .border_1()
-            .border_color(colors.border)
-            .shadow(theme.elevation(Elevation::Modal))
-            .on_action(move |_: &FocusNext, _, cx| step(&next, 1, count, cx))
-            .on_action(move |_: &FocusPrev, _, cx| step(&prev, -1, count, cx))
-            .on_key_down(move |event, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "down" => step(&keys, 1, count, cx),
-                    "up" => step(&keys, -1, count, cx),
-                    "escape" => close_keys(window, cx),
-                    "enter" if !event.keystroke.modifiers.modified() => {}
-                    _ => return,
-                }
-                cx.stop_propagation();
-            })
-            .on_key_up(move |event, window, cx| {
-                let stroke = &event.keystroke;
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
-                    cx.stop_propagation();
-                    if let Some(handle) = handles.get(chosen.read(cx).selected) {
-                        switch_to(*handle, &close_enter, window, cx);
+        let panel =
+            div()
+                .id("window-switcher")
+                .debug_selector(|| "window-switcher-panel".into())
+                .track_focus(&focus)
+                .w(theme.sheet_size())
+                .when_some(area, |panel, area| {
+                    panel
+                        .w(area
+                            .size
+                            .width
+                            .min(theme.sheet_size().to_pixels(window.rem_size())))
+                        .max_h(area.size.height)
+                        .overflow_hidden()
+                })
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .rounded(theme.radius(Radius::Xl))
+                .bg(colors.overlay)
+                .border_1()
+                .border_color(colors.border)
+                .shadow(theme.elevation(Elevation::Modal))
+                .on_action(move |_: &FocusNext, _, cx| step(&next, 1, count, cx))
+                .on_action(move |_: &FocusPrev, _, cx| step(&prev, -1, count, cx))
+                .on_key_down(move |event, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "down" => step(&keys, 1, count, cx),
+                        "up" => step(&keys, -1, count, cx),
+                        "escape" => close_keys(window, cx),
+                        "enter" if !event.keystroke.modifiers.modified() => {}
+                        _ => return,
                     }
-                }
-            })
-            .when(theme.touch_mode, |panel| {
-                panel.child(
-                    div().flex().flex_none().justify_end().child(
-                        IconButton::new("window-switcher-close", IconName::X)
-                            .debug_selector(|| "window-switcher-close".into())
-                            .tooltip("Close windows")
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                close_button(window, cx);
-                            }),
-                    ),
-                )
-            })
-            .child(
-                div()
-                    .id("window-switcher-list")
-                    .role(gpui::Role::ListBox)
-                    .debug_selector(|| "window-switcher-list".into())
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .gap_0p5()
-                    .overflow_y_scroll()
-                    .track_scroll(&state.read(cx).scroll)
-                    .children(rows)
-                    .when(count == 0, |list| {
-                        list.child(
-                            div()
-                                .p_3()
-                                .child(Caption::new("No managed windows are open.")),
-                        )
-                    }),
-            );
+                    cx.stop_propagation();
+                })
+                .on_key_up(move |event, window, cx| {
+                    let stroke = &event.keystroke;
+                    if stroke.key == "enter" && !stroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        if let Some(entry) = entries_for_keys.get(chosen.read(cx).selected) {
+                            match entry {
+                                SwitcherEntry::Managed(handle, _) => {
+                                    switch_to(*handle, &close_enter, window, cx)
+                                }
+                                SwitcherEntry::Declared(item) => {
+                                    if let Some(on_select) = &on_select {
+                                        on_select(item, window, cx);
+                                    }
+                                    close_enter(window, cx);
+                                }
+                            }
+                        }
+                    }
+                })
+                .when(theme.touch_mode, |panel| {
+                    panel.child(
+                        div().flex().flex_none().justify_end().child(
+                            IconButton::new("window-switcher-close", IconName::X)
+                                .debug_selector(|| "window-switcher-close".into())
+                                .tooltip("Close windows")
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    close_button(window, cx);
+                                }),
+                        ),
+                    )
+                })
+                .when(!self.hide_header, |panel| {
+                    panel
+                        .children(self.title.clone().map(|title| {
+                            div().font_weight(gpui::FontWeight::SEMIBOLD).child(title)
+                        }))
+                        .children(self.description.clone().map(Caption::new))
+                })
+                .when(self.rtl, |panel| panel.text_right())
+                .child(
+                    div()
+                        .id("window-switcher-list")
+                        .role(gpui::Role::ListBox)
+                        .debug_selector(|| "window-switcher-list".into())
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .gap_0p5()
+                        .overflow_y_scroll()
+                        .track_scroll(&state.read(cx).scroll)
+                        .children(rows)
+                        .when(count == 0, |list| {
+                            list.child(
+                                div()
+                                    .p_3()
+                                    .child(Caption::new("No managed windows are open.")),
+                            )
+                        }),
+                );
         let panel = if area.is_some() {
             panel.into_any_element()
         } else {

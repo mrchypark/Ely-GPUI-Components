@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderOnce,
-    StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    RenderOnce, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 use super::viewer::DocPage;
@@ -68,6 +68,7 @@ const MARGINS: [(Margins, &str); 3] = [
 const MOST_COPIES: f64 = 99.0;
 
 type OnSettings = Rc<dyn Fn(PrintSettings, &mut Window, &mut App)>;
+type PageContent = Rc<dyn Fn(usize, &DocPage) -> Option<AnyElement>>;
 
 /// A print before it goes: the pages the app laid out for the settings, small on a desk, and the settings beside, paper, turn, margins and copies; each change asks the app for new pages.
 #[derive(IntoElement)]
@@ -78,6 +79,8 @@ pub struct PrintPreview {
     on_change: OnSettings,
     on_print: OnSettings,
     on_cancel: Run,
+    page_content: Option<PageContent>,
+    disabled: bool,
 }
 
 impl PrintPreview {
@@ -96,13 +99,30 @@ impl PrintPreview {
             on_change: Rc::new(on_change),
             on_print: Rc::new(on_print),
             on_cancel: Rc::new(on_cancel),
+            page_content: None,
+            disabled: false,
         }
+    }
+
+    /// Supplies caller-owned content for a page with no image source.
+    pub fn page_content(
+        mut self,
+        render: impl Fn(usize, &DocPage) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.page_content = Some(Rc::new(render));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 fn row(label: &'static str, control: impl IntoElement, cx: &App) -> impl IntoElement {
     div()
         .flex()
+        .flex_none()
         .flex_col()
         .gap_1()
         .child(
@@ -119,6 +139,7 @@ impl RenderOnce for PrintPreview {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let settings = self.settings;
+        let disabled = self.disabled;
         let paper = {
             let on_change = self.on_change.clone();
             Select::new(
@@ -133,6 +154,7 @@ impl RenderOnce for PrintPreview {
                     .1,
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_change(move |name, window, cx| {
                 let (paper, _) = PAPERS
                     .into_iter()
@@ -152,17 +174,20 @@ impl RenderOnce for PrintPreview {
                 },
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .segment("portrait", "Portrait", None)
             .segment("landscape", "Landscape", None)
-            .on_change(move |value, window, cx| {
-                on_change(
-                    PrintSettings {
-                        landscape: value.as_ref() == "landscape",
-                        ..settings
-                    },
-                    window,
-                    cx,
-                )
+            .when(!disabled, |control| {
+                control.on_change(move |value, window, cx| {
+                    on_change(
+                        PrintSettings {
+                            landscape: value.as_ref() == "landscape",
+                            ..settings
+                        },
+                        window,
+                        cx,
+                    )
+                })
             })
         };
         let margins = {
@@ -179,6 +204,7 @@ impl RenderOnce for PrintPreview {
                     .1,
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_change(move |name, window, cx| {
                 let (margins, _) = MARGINS
                     .into_iter()
@@ -200,6 +226,7 @@ impl RenderOnce for PrintPreview {
                 .range(1.0, MOST_COPIES)
                 .step(1.0)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_change(move |copies, window, cx| {
                     on_change(
                         PrintSettings {
@@ -212,7 +239,10 @@ impl RenderOnce for PrintPreview {
                 })
         };
         let (print, cancel) = (self.on_print.clone(), self.on_cancel.clone());
-        let thumb = theme.label_width();
+        let thumb = theme.label_width().to_pixels(window.rem_size()).min(
+            (window.viewport_size().width - window.rem_size() * 3.)
+                .max(gpui::rems(3.0).to_pixels(window.rem_size())),
+        );
         let desk = div()
             .id((self.id.clone(), "desk"))
             .flex_1()
@@ -239,12 +269,18 @@ impl RenderOnce for PrintPreview {
                             .shadow(theme.elevation(Elevation::Raised))
                             .p(thumb * margin(settings.margins))
                             .child(
-                                Image::new(
-                                    (self.id.clone(), format!("sheet-{ix}")),
-                                    source(&page.source),
-                                )
-                                .fit(ObjectFit::Contain)
-                                .size_full(),
+                                self.page_content
+                                    .as_ref()
+                                    .and_then(|render| render(ix, page))
+                                    .unwrap_or_else(|| {
+                                        Image::new(
+                                            (self.id.clone(), format!("sheet-{ix}")),
+                                            source(&page.source),
+                                        )
+                                        .fit(ObjectFit::Contain)
+                                        .size_full()
+                                        .into_any_element()
+                                    }),
                             ),
                     )
                     .child(
@@ -256,15 +292,16 @@ impl RenderOnce for PrintPreview {
                         .child(format!("{}", ix + 1)),
                     )
             }));
-        let panel = div()
+        let controls = div()
+            .id((self.id.clone(), "settings-scroll"))
+            .debug_selector(|| "print-preview-settings-scroll".into())
             .flex_1()
             .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_4()
-            .p_4()
-            .bg(colors.surface)
-            .child(div().text_color(colors.fg_muted).child(format!(
+            .child(div().flex_none().text_color(colors.fg_muted).child(format!(
                 "{} · {}",
                 plural(self.pages.len() as u64, "page", "pages"),
                 plural(settings.copies as u64, "copy", "copies")
@@ -272,21 +309,37 @@ impl RenderOnce for PrintPreview {
             .child(row("Paper", paper, cx))
             .child(row("Turn", turn, cx))
             .child(row("Margins", margins, cx))
-            .child(row("Copies", copies, cx))
-            .child(div().flex_1())
+            .child(row("Copies", copies, cx));
+        let panel = div()
+            .id((self.id.clone(), "settings-panel"))
+            .debug_selector(|| "print-preview-settings-panel".into())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_4()
+            .bg(colors.surface)
+            .child(controls)
             .child(
                 div()
                     .flex()
+                    .flex_none()
+                    .flex_wrap()
                     .justify_end()
                     .gap_2()
                     .child(
                         Button::new((self.id.clone(), "cancel"), "Cancel")
                             .variant(ButtonVariant::Ghost)
+                            .debug_selector(|| "print-preview-cancel".into())
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| cancel(window, cx)),
                     )
                     .child(
                         Button::new((self.id.clone(), "print"), "Print")
                             .variant(ButtonVariant::Primary)
+                            .debug_selector(|| "print-preview-print".into())
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
                                 log::info!("print preview: print {settings:?}");
                                 print(settings, window, cx)

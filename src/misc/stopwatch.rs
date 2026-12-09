@@ -74,27 +74,40 @@ pub(crate) fn tenths(elapsed: Duration) -> String {
 #[derive(IntoElement)]
 pub struct Stopwatch {
     id: ElementId,
+    disabled: bool,
 }
 
 impl Stopwatch {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into() }
+        Self {
+            id: id.into(),
+            disabled: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for Stopwatch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let disabled = self.disabled;
         let run = window.use_keyed_state((id.clone(), "run"), cx, |_, _| Run::default());
-        let toggle = tab_stop((id.clone(), "toggle").into(), true, window, cx);
+        let toggle = tab_stop((id.clone(), "toggle").into(), !disabled, window, cx);
         let now = cx.background_executor().now();
         let (running, elapsed) = (run.read(cx).since.is_some(), run.read(cx).elapsed(now));
         let side = tab_stop(
             (id.clone(), "side").into(),
-            running || !elapsed.is_zero(),
+            !disabled && (running || !elapsed.is_zero()),
             window,
             cx,
         );
+        if disabled && (toggle.is_focused(window) || side.is_focused(window)) {
+            window.blur(cx);
+        }
         if running && run.read(cx).tick.is_none() {
             let (view, weak) = (window.current_view(), run.downgrade());
             let task = window.spawn(cx, async move |cx| {
@@ -117,6 +130,9 @@ impl RenderOnce for Stopwatch {
         let act = |name: &'static str, edit: fn(&mut Run, Instant), then: Option<&FocusHandle>| {
             let (run, then) = (run.clone(), then.cloned());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 let now = cx.background_executor().now();
                 run.update(cx, |run, cx| {
                     edit(run, now);
@@ -169,12 +185,14 @@ impl RenderOnce for Stopwatch {
                             (id.clone(), "start"),
                             if running { "Pause" } else { "Start" },
                         )
+                        .debug_selector(|| "stopwatch-toggle".into())
                         .variant(if running {
                             ButtonVariant::Secondary
                         } else {
                             ButtonVariant::Primary
                         })
                         .focus_handle(&toggle)
+                        .disabled(disabled)
                         .on_click(match running {
                             true => act("pause", Run::pause, None),
                             false => act("start", Run::start, None),
@@ -189,8 +207,9 @@ impl RenderOnce for Stopwatch {
                                 "Reset"
                             },
                         )
+                        .debug_selector(|| "stopwatch-side".into())
                         .focus_handle(&side)
-                        .disabled(!running && elapsed.is_zero())
+                        .disabled(disabled || (!running && elapsed.is_zero()))
                         .on_click(match running {
                             true => act("lap", Run::lap, None),
                             false => act("reset", |run, _| run.reset(), Some(&toggle)),

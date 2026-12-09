@@ -41,6 +41,7 @@ pub struct AboutDialog {
     description: Option<SharedString>,
     links: Vec<(SharedString, SharedString)>,
     copyright: Option<SharedString>,
+    disabled: bool,
 }
 
 impl AboutDialog {
@@ -52,7 +53,13 @@ impl AboutDialog {
             description: None,
             links: Vec::new(),
             copyright: None,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// App glyph; the name's initial stands in without one.
@@ -95,10 +102,10 @@ impl RenderOnce for AboutDialog {
             .pb_8()
             .child(mark(&self.name, self.icon, cx))
             .child(div().pt_3().child(Title::new(self.name.clone())))
-            .child(CopyableText::new(
-                "about-version",
-                format!("Version {}", self.version),
-            ))
+            .child(
+                CopyableText::new("about-version", format!("Version {}", self.version))
+                    .disabled(self.disabled),
+            )
             .when_some(self.description, |about, text| {
                 about.child(div().pt_2().text_center().child(Paragraph::new(text)))
             })
@@ -114,6 +121,7 @@ impl RenderOnce for AboutDialog {
                                 .enumerate()
                                 .map(|(ix, (label, url))| {
                                     ExternalLink::new(("about-link", ix), label, url)
+                                        .disabled(self.disabled)
                                 }),
                         ),
                 )

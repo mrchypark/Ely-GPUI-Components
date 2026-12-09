@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, DragMoveEvent, ElementId, EmptyView, EntityId,
-    HitboxBehavior, InteractiveElement, IntoElement, MouseButton, Orientation, ParentElement,
-    Pixels, Point, RenderOnce, Role, StatefulInteractiveElement, Styled, TouchDragEvent,
-    TouchPhase, Window, canvas, div, prelude::*, relative,
+    AccessibleAction, AnyElement, App, Bounds, DispatchPhase, DragMoveEvent, ElementId, EmptyView,
+    EntityId, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, Orientation,
+    ParentElement, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*, relative,
 };
 
-use super::options::OnNumber;
+use super::{options::OnNumber, select::A11yDisabled};
 use crate::{
     i18n,
     primitives::tab_stop,
@@ -42,7 +42,9 @@ pub(super) struct Track {
     values: Vec<f64>,
     range: (f64, f64, f64),
     vertical: bool,
+    rtl: bool,
     disabled: bool,
+    aria_label: Option<SharedString>,
     commit: Commit,
 }
 
@@ -50,6 +52,7 @@ impl Track {
     fn render(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let (min, max, step) = self.range;
         let vertical = self.vertical;
+        let rtl = self.rtl && !vertical;
         let owner = window
             .use_keyed_state((self.id.clone(), "drag"), cx, |_, _| ())
             .entity_id();
@@ -70,6 +73,9 @@ impl Track {
                 )
             })
             .collect();
+        if self.disabled && handles.iter().any(|handle| handle.is_focused(window)) {
+            window.blur(cx);
+        }
         let unavailable = self
             .disabled
             .then(|| i18n::text(cx, "state.unavailable", &[]));
@@ -84,12 +90,19 @@ impl Track {
         let fractions: Vec<f32> = self
             .values
             .iter()
-            .map(|value| fraction(*value, min, max))
+            .map(|value| {
+                let fraction = fraction(*value, min, max);
+                if rtl { 1.0 - fraction } else { fraction }
+            })
             .collect();
         let (start, end) = if fractions.len() == 2 {
-            (fractions[0], fractions[1])
+            (
+                fractions[0].min(fractions[1]),
+                fractions[0].max(fractions[1]),
+            )
         } else {
-            (0.0, fractions[0])
+            let minimum: f32 = if rtl { 1.0 } else { 0.0 };
+            (minimum.min(fractions[0]), minimum.max(fractions[0]))
         };
         let rail = div()
             .absolute()
@@ -144,6 +157,9 @@ impl Track {
                     .id(("thumb", k))
                     .debug_selector(move || format!("slider-thumb-{k}"))
                     .role(Role::Slider)
+                    .when_some(self.aria_label.clone(), |thumb, label| {
+                        thumb.aria_label(label)
+                    })
                     .aria_numeric_value(value)
                     .aria_min_numeric_value(floor)
                     .aria_max_numeric_value(ceiling)
@@ -152,7 +168,7 @@ impl Track {
                     .when_some(unavailable.clone(), |thumb, text| {
                         thumb.aria_description(text)
                     })
-                    .track_focus(&handles[k])
+                    .when(!self.disabled, |thumb| thumb.track_focus(&handles[k]))
                     .absolute()
                     .size(hit)
                     .flex()
@@ -180,17 +196,38 @@ impl Track {
                         }
                     })
                     .when(!self.disabled, |thumb_box| {
+                        let increment = commit.clone();
+                        let decrement = commit.clone();
                         thumb_box
                             .cursor_pointer()
+                            .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+                                increment(k, (value + step).min(ceiling), false, window, cx);
+                            })
+                            .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+                                decrement(k, (value - step).max(floor), false, window, cx);
+                            })
                             .on_drag(Thumb { owner }, |_, _, _, cx| cx.new(|_| EmptyView))
                             .on_key_down(move |event, window, cx| {
-                                if let Some(next) =
-                                    keyed(&event.keystroke.key, value, min, max, step)
-                                {
+                                if let Some(next) = keyed(
+                                    &event.keystroke.key,
+                                    value,
+                                    min,
+                                    max,
+                                    step,
+                                    vertical,
+                                    rtl,
+                                ) {
                                     cx.stop_propagation();
                                     commit(k, next, false, window, cx);
                                 }
                             })
+                    })
+                    .map(|thumb| {
+                        if self.disabled {
+                            A11yDisabled::new(thumb).into_any_element()
+                        } else {
+                            thumb.into_any_element()
+                        }
                     })
             })
             .collect();
@@ -214,7 +251,7 @@ impl Track {
                                 return;
                             }
                             let start = value_at(
-                                along(*measured.read(cx), event.start_position, vertical),
+                                along(*measured.read(cx), event.start_position, vertical, rtl),
                                 min,
                                 max,
                                 step,
@@ -261,7 +298,7 @@ impl Track {
                             touch.update(cx, |state, _| *state = None);
                         }
                         let next = value_at(
-                            along(*measured.read(cx), event.position, vertical),
+                            along(*measured.read(cx), event.position, vertical, rtl),
                             min,
                             max,
                             step,
@@ -338,7 +375,7 @@ impl Track {
                             return;
                         }
                         let next = value_at(
-                            along(event.bounds, event.event.position, vertical),
+                            along(event.bounds, event.event.position, vertical, rtl),
                             min,
                             max,
                             step,
@@ -371,7 +408,8 @@ impl Track {
             .when(!self.disabled, |outer| {
                 outer.on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     let bounds = *measured.read(cx);
-                    let next = value_at(along(bounds, event.position, vertical), min, max, step);
+                    let next =
+                        value_at(along(bounds, event.position, vertical, rtl), min, max, step);
                     let index = match values.as_slice() {
                         [low, high] if low == high && next > *high => 1,
                         [low, high] if (next - high).abs() < (next - low).abs() => 1,
@@ -394,87 +432,13 @@ impl Track {
     }
 }
 
-/// A value along a track. Drag the thumb, click the track, or use the arrow keys.
-#[derive(IntoElement)]
-pub struct Slider {
-    id: ElementId,
-    value: f64,
-    range: (f64, f64, f64),
-    vertical: bool,
-    disabled: bool,
-    on_change: Option<OnNumber>,
-}
-
-impl Slider {
-    pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
-        Self {
-            id: id.into(),
-            value,
-            range: (0.0, 100.0, 1.0),
-            vertical: false,
-            disabled: false,
-            on_change: None,
-        }
-    }
-
-    pub fn range(mut self, min: f64, max: f64) -> Self {
-        assert!(min < max, "slider range {min}..{max} is empty");
-        self.range.0 = min;
-        self.range.1 = max;
-        self
-    }
-
-    pub fn step(mut self, step: f64) -> Self {
-        assert!(step > 0.0, "slider step {step} must be positive");
-        self.range.2 = step;
-        self
-    }
-
-    /// Runs bottom to top; the parent gives it a height.
-    pub fn vertical(mut self) -> Self {
-        self.vertical = true;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for Slider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (id, value, on_change) = (self.id.clone(), self.value, self.on_change);
-        let commit: Commit = Rc::new(move |_, next, force, window, cx| {
-            if !force && next == value {
-                return;
-            }
-            log::debug!("slider {id:?}: {next}");
-            if let Some(on_change) = &on_change {
-                on_change(next, window, cx);
-            }
-        });
-        Track {
-            id: self.id,
-            values: vec![value],
-            range: self.range,
-            vertical: self.vertical,
-            disabled: self.disabled,
-            commit,
-        }
-        .render(window, cx)
-    }
-}
-
 #[path = "slider_range.rs"]
 mod range;
-
+/// A value along a track. Drag the thumb, click the track, or use the arrow keys.
+#[path = "slider_view.rs"]
+mod view;
 pub use range::RangeSlider;
+pub use view::Slider;
 
 #[cfg(test)]
 #[path = "slider_tests.rs"]

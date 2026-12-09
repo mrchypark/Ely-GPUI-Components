@@ -11,7 +11,7 @@ use crate::{
     documents::source,
     forms::{OnFlag, Pick, Run},
     motion,
-    primitives::{IconName, Image, checked_ratio, framed, tab_stop},
+    primitives::{IconName, Image, Tooltip, checked_ratio, framed, tab_stop},
     theme::{ActiveTheme, AvatarSize, ControlSize, Radius},
 };
 
@@ -20,6 +20,8 @@ use crate::{
 pub struct VariationPicker {
     id: ElementId,
     pictures: Vec<SharedString>,
+    labels: Vec<SharedString>,
+    hero: Option<SharedString>,
     ratio: f32,
     chosen: Option<usize>,
     on_choose: Option<Pick>,
@@ -46,12 +48,45 @@ impl VariationPicker {
         Self {
             id: id.into(),
             pictures,
+            labels: Vec::new(),
+            hero: None,
             ratio: checked_ratio(ratio),
             chosen: held.then_some(chosen),
             on_choose: None,
             on_vary: None,
             on_upscale: None,
         }
+    }
+
+    /// Starts with no selected variation, while keeping the declared source image visible.
+    pub fn unselected(
+        id: impl Into<ElementId>,
+        pictures: impl IntoIterator<Item = impl Into<SharedString>>,
+        ratio: f32,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            pictures: pictures.into_iter().map(Into::into).collect(),
+            labels: Vec::new(),
+            hero: None,
+            ratio: checked_ratio(ratio),
+            chosen: None,
+            on_choose: None,
+            on_vary: None,
+            on_upscale: None,
+        }
+    }
+
+    /// Shows this source image until a variation is chosen.
+    pub fn hero(mut self, picture: impl Into<SharedString>) -> Self {
+        self.hero = Some(picture.into());
+        self
+    }
+
+    /// Gives each variation its declared accessible label.
+    pub fn labels(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.labels = labels.into_iter().map(Into::into).collect();
+        self
     }
 
     pub fn on_choose(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -91,14 +126,15 @@ impl RenderOnce for VariationPicker {
         let (large, small) = (theme.radius(Radius::Lg), theme.radius(Radius::Md));
         let thumb = theme.avatar_size(AvatarSize::Xl);
         let length = motion::duration(motion::BASE, cx);
-        let shown = self.chosen.map(|chosen| {
-            let picture = Image::new(
-                (self.id.clone(), format!("large-{chosen}")),
-                source(&self.pictures[chosen]),
-            )
-            .size_full()
-            .rounded(large);
-            match turn {
+        let shown_picture = self
+            .chosen
+            .map(|chosen| self.pictures[chosen].clone())
+            .or(self.hero.clone());
+        let shown = shown_picture.map(|picture| {
+            let picture = Image::new((self.id.clone(), "large"), source(&picture))
+                .size_full()
+                .rounded(large);
+            let picture = match turn {
                 0 => picture.into_any_element(),
                 _ => div()
                     .size_full()
@@ -109,7 +145,11 @@ impl RenderOnce for VariationPicker {
                         |shown, t| shown.opacity(0.4 + 0.6 * t),
                     )
                     .into_any_element(),
-            }
+            };
+            div()
+                .size_full()
+                .debug_selector(|| "variation-hero".into())
+                .child(picture)
         });
         let vary = |strong: bool, label: &'static str| {
             self.on_vary
@@ -135,9 +175,12 @@ impl RenderOnce for VariationPicker {
                 self.pictures.iter().zip(thumbs).enumerate().map(
                     |(ix, (picture, (focus, focused)))| {
                         let chosen = self.chosen == Some(ix);
+                        let label = self.labels.get(ix).cloned().unwrap_or_default();
                         let choose = self.on_choose.clone();
                         div()
                             .id((self.id.clone(), format!("thumb-{ix}")))
+                            .debug_selector(move || format!("variation-choice-{ix}"))
+                            .tooltip(Tooltip::text(label))
                             .track_focus(&focus)
                             .w(thumb)
                             .p_0p5()

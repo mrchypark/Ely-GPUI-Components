@@ -95,7 +95,7 @@ impl RenderOnce for ScheduleSend {
                 );
                 presets
                     .separator()
-                    .item(pick_item("schedule send", &picking))
+                    .item(pick_item("schedule send", &picking, false))
             });
         let send = self.on_send.clone();
         let button = match menu {
@@ -129,6 +129,7 @@ impl RenderOnce for ScheduleSend {
             },
             &zone,
             self.on_schedule.clone(),
+            false,
             cx,
         );
         div().flex_none().child(button).children(dialog)

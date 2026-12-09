@@ -246,6 +246,7 @@ fn bills(_: &Bench, owner: Entity<Bench>) -> AnyElement {
         amount: 20.0,
         currency: "USD".into(),
         state: InvoiceState::Paid,
+        disabled: false,
     };
     BillingHistory::new("bills", [invoice])
         .on_download(move |key, _, cx| say(&owner, format!("download {key}"), cx))

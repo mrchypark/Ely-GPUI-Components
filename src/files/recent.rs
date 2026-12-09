@@ -48,6 +48,7 @@ pub struct RecentFiles {
     files: Vec<RecentFile>,
     zone: Option<TimeZone>,
     on_open: Option<OnRecent>,
+    disabled: bool,
 }
 
 impl RecentFiles {
@@ -65,6 +66,7 @@ impl RecentFiles {
             files,
             zone: None,
             on_open: None,
+            disabled: false,
         }
     }
 
@@ -79,6 +81,11 @@ impl RecentFiles {
         handler: impl Fn(&RecentFile, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -114,7 +121,12 @@ impl RenderOnce for RecentFiles {
                     list.row(file.place(), row)
                 },
             );
-            let (id, files, on_open) = (self.id.clone(), files.clone(), self.on_open.clone());
+            let (id, files, on_open, disabled) = (
+                self.id.clone(),
+                files.clone(),
+                self.on_open.clone(),
+                self.disabled,
+            );
             div()
                 .flex()
                 .flex_col()
@@ -127,7 +139,10 @@ impl RenderOnce for RecentFiles {
                         .text_color(colors.fg_muted)
                         .child(day_label(day, today)),
                 )
-                .child(list.on_activate(move |key, window, cx| {
+                .child(list.disabled(disabled).on_activate(move |key, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     let file = files
                         .iter()
                         .find(|file| file.place() == *key)

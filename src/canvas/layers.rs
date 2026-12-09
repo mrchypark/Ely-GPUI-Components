@@ -44,6 +44,7 @@ pub struct LayerPanel {
     on_show: Option<OnKeys>,
     on_rename: Option<OnPair>,
     on_restack: Option<OnKeys>,
+    disabled: bool,
 }
 
 impl LayerPanel {
@@ -57,6 +58,7 @@ impl LayerPanel {
             on_show: None,
             on_rename: None,
             on_restack: None,
+            disabled: false,
         }
     }
 
@@ -98,6 +100,12 @@ impl LayerPanel {
         self.on_restack = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps layers readable and scrollable without allowing local changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for LayerPanel {
@@ -121,6 +129,7 @@ impl RenderOnce for LayerPanel {
             .selected(self.selected)
             .multiple()
             .checked(shown)
+            .disabled(self.disabled)
             .size_full();
         if let Some(on_select) = self.on_select {
             tree = tree.on_select(move |keys, window, cx| on_select(keys, window, cx));

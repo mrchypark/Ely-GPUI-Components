@@ -18,6 +18,7 @@ pub(crate) struct Sections {
     selected: Option<SharedString>,
     on_select: Option<OnValue>,
     on_activate: Option<OnValue>,
+    disabled: bool,
 }
 
 impl Sections {
@@ -29,6 +30,7 @@ impl Sections {
             selected: None,
             on_select: None,
             on_activate: None,
+            disabled: false,
         }
     }
 
@@ -61,6 +63,11 @@ impl Sections {
         self.on_activate = Some(handler);
         self
     }
+
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Sections {
@@ -78,6 +85,7 @@ impl RenderOnce for Sections {
                     SelectableList::new((self.id.clone(), format!("section-{title}"))),
                     |list, (key, row)| list.row(key, row),
                 );
+                let disabled = self.disabled;
                 let (select, activate) = (self.on_select.clone(), self.on_activate.clone());
                 div()
                     .flex()
@@ -102,6 +110,7 @@ impl RenderOnce for Sections {
                     )
                     .child(
                         list.selected(lit)
+                            .disabled(disabled)
                             .on_change(move |keys, window, cx| {
                                 let key = keys.first().expect("a pick names a row");
                                 if let Some(select) = &select {

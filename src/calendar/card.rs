@@ -11,7 +11,7 @@ use super::{
     event::{Event, hours},
 };
 use crate::{
-    forms::Run,
+    forms::{A11yDisabled, Run},
     primitives::FocusRing,
     theme::{ActiveTheme, Radius, TextSize},
     typography::{Ellipsis, format},
@@ -23,6 +23,7 @@ pub struct EventCard {
     id: ElementId,
     event: Event,
     zone: Option<TimeZone>,
+    disabled: bool,
     on_click: Option<Run>,
 }
 
@@ -32,6 +33,7 @@ impl EventCard {
             id: id.into(),
             event,
             zone: None,
+            disabled: false,
             on_click: None,
         }
     }
@@ -44,6 +46,12 @@ impl EventCard {
 
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows the event without allowing it to be opened.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -61,7 +69,8 @@ impl RenderOnce for EventCard {
             None => hours(&self.event, &zone),
         };
         let key = self.event.key.clone();
-        div()
+        let interactive = self.on_click.is_some();
+        let card = div()
             .id(self.id)
             .debug_selector(move || format!("event-card {key}"))
             .relative()
@@ -78,20 +87,23 @@ impl RenderOnce for EventCard {
             .border_color(gpui::transparent_black())
             .bg(tint.alpha(0.14))
             .line_height(relative(1.25))
-            .when_some(self.on_click, |card, on_click| {
-                let key = self.event.key.clone();
-                card.tab_index(0)
-                    .focus_ring(cx)
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(move |_, window, cx| {
-                        log::info!("event card: {key}");
-                        on_click(window, cx)
-                    })
-            })
+            .when_some(
+                (!self.disabled).then_some(self.on_click).flatten(),
+                |card, on_click| {
+                    let key = self.event.key.clone();
+                    card.tab_index(0)
+                        .focus_ring(cx)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, window, cx| {
+                            log::info!("event card: {key}");
+                            on_click(window, cx)
+                        })
+                },
+            )
             .child(
                 div()
                     .absolute()
@@ -114,6 +126,11 @@ impl RenderOnce for EventCard {
                     .text_size(theme.text_size(TextSize::Xs))
                     .text_color(colors.fg_muted)
                     .child(Ellipsis::new(detail)),
-            )
+            );
+        if self.disabled && interactive {
+            A11yDisabled::new(card).into_any_element()
+        } else {
+            card.into_any_element()
+        }
     }
 }

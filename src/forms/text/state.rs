@@ -12,9 +12,31 @@ impl TextInput {
             .chars()
             .filter(|ch| self.filter.as_ref().is_none_or(|allow| allow(*ch)))
             .collect();
-        match self.max_len {
+        let allowed: String = match self.max_len {
             Some(max) => allowed.chars().take(max.saturating_sub(keep)).collect(),
             None => allowed,
+        };
+        if let Some(maximum) = self.max_utf16 {
+            // The retained part is measured from the actual selected range, not scalar count.
+            let retained = self
+                .text
+                .encode_utf16()
+                .count()
+                .saturating_sub(self.text[self.selection.clone()].encode_utf16().count());
+            let mut remaining = maximum.saturating_sub(if keep == 0 { 0 } else { retained });
+            allowed
+                .chars()
+                .take_while(|ch| {
+                    if ch.len_utf16() > remaining {
+                        false
+                    } else {
+                        remaining -= ch.len_utf16();
+                        true
+                    }
+                })
+                .collect()
+        } else {
+            allowed
         }
     }
 
@@ -35,7 +57,7 @@ impl TextInput {
         typing: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
+        if self.disabled || self.read_only {
             return;
         }
         self.edited_from = self.selection.clone();
@@ -91,6 +113,9 @@ impl TextInput {
     }
 
     pub(crate) fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        if self.disabled || self.read_only {
+            return;
+        }
         self.text = snapshot.text;
         self.selection = snapshot.selection;
         self.reversed = false;

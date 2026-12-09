@@ -17,6 +17,33 @@ struct Row {
     renamed: Vec<SharedString>,
 }
 
+/// A row with only overflow actions, used to keep the row-level Tab stop honest.
+struct MenuOnlyRow {
+    disabled: bool,
+    renamed: Vec<SharedString>,
+}
+
+impl Render for MenuOnlyRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owner = cx.entity();
+        let conversation = Conversation {
+            key: "menu-only".into(),
+            title: "Menu only".into(),
+            at: Timestamp::UNIX_EPOCH,
+            pinned: false,
+        };
+        div().w(px(300.0)).child(
+            ConversationItem::new("menu-only", conversation)
+                .actions(
+                    move |key, _, cx| owner.update(cx, |row, _| row.renamed.push(key.clone())),
+                    |_, _, _| {},
+                    |_, _, _| {},
+                )
+                .disabled(self.disabled),
+        )
+    }
+}
+
 impl Render for Row {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (open, rename) = (cx.entity(), cx.entity());
@@ -82,6 +109,46 @@ fn a_rows_actions_open_from_the_keyboard(cx: &mut TestAppContext) {
         );
         assert!(row.opened.is_empty());
     });
+}
+
+#[gpui::test]
+fn a_menu_only_row_keeps_its_tab_stop_then_blurs_when_disabled(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Theme::init(cx);
+        forms::bind_keys(cx);
+    });
+    let (row, cx) = cx.add_window_view(|_, _| MenuOnlyRow {
+        disabled: false,
+        renamed: Vec::new(),
+    });
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+
+    cx.update(|window, cx| window.focus_next(cx));
+    settle(cx);
+    assert!(
+        cx.update(|window, cx| window.focused(cx)).is_some(),
+        "a menu-only row keeps its row-level Tab stop"
+    );
+    assert!(
+        cx.debug_bounds("conversation-actions menu-only").is_some(),
+        "row focus reveals its overflow actions"
+    );
+
+    row.update(cx, |row, cx| {
+        row.disabled = true;
+        cx.notify();
+    });
+    settle(cx);
+    assert!(
+        cx.update(|window, cx| window.focused(cx)).is_none(),
+        "disabling a focused row clears its retained focus"
+    );
+    press("enter", cx);
+    assert!(
+        row.read_with(cx, |row, _| row.renamed.is_empty()),
+        "a disabled menu-only row does not run an action"
+    );
 }
 
 #[gpui::test]

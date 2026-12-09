@@ -83,7 +83,7 @@ impl RenderOnce for Collapsible {
             (fold.height, fold.generation, fold.changed)
         };
         let duration = motion::duration(motion::BASE, cx);
-        let settled = generation == 0 || changed.elapsed() >= duration;
+        let settled = cx.theme().reduced_motion || generation == 0 || changed.elapsed() >= duration;
         let inner = div().relative().children(self.body).child(measured(state));
         let frame = div().id(self.id).overflow_hidden();
         match (settled, open) {

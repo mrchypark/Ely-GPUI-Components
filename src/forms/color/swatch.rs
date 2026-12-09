@@ -70,6 +70,7 @@ pub struct ColorSwatch {
     color: Hsla,
     size: ControlSize,
     selected: bool,
+    disabled: bool,
     tooltip: Option<SharedString>,
     on_click: Option<Run>,
 }
@@ -81,6 +82,7 @@ impl ColorSwatch {
             color: color.into(),
             size: ControlSize::Sm,
             selected: false,
+            disabled: false,
             tooltip: None,
             on_click: None,
         }
@@ -93,6 +95,12 @@ impl ColorSwatch {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Shows the swatch but does not make it focusable or clickable.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -112,6 +120,7 @@ impl RenderOnce for ColorSwatch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let disabled = self.disabled;
         let (see_through, radius) = (self.color.a < 1.0, theme.radius(Radius::Sm));
         let patch = div()
             .relative()
@@ -130,13 +139,16 @@ impl RenderOnce for ColorSwatch {
                 colors.border
             })
             .when(self.selected, |swatch| swatch.p_0p5())
-            .when_some(self.on_click, |swatch, click| {
-                swatch
-                    .tab_index(0)
-                    .focus_ring(cx)
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, window, cx| click(window, cx))
+            .when(disabled, |swatch| swatch.opacity(0.5))
+            .when(!disabled, |swatch| {
+                swatch.when_some(self.on_click, |swatch, click| {
+                    swatch
+                        .tab_index(0)
+                        .focus_ring(cx)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, window, cx| click(window, cx))
+                })
             })
             .when_some(self.tooltip, |swatch, text| {
                 swatch.tooltip(Tooltip::text(text))
@@ -154,6 +166,7 @@ pub struct ColorPalette {
     colors: Vec<(SharedString, Hsla)>,
     selected: Option<Hsla>,
     columns: u16,
+    disabled: bool,
     on_change: Option<OnColor>,
 }
 
@@ -170,6 +183,7 @@ impl ColorPalette {
                 .collect(),
             selected: None,
             columns: 8,
+            disabled: false,
             on_change: None,
         }
     }
@@ -185,6 +199,11 @@ impl ColorPalette {
         self
     }
 
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(Hsla, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -196,6 +215,7 @@ impl RenderOnce for ColorPalette {
         let theme = cx.theme();
         let gap = rems(0.375); // gap_1p5
         let widest = (theme.control_height(ControlSize::Sm) + gap) * f32::from(self.columns) - gap;
+        let disabled = self.disabled;
         let swatches: Vec<_> = self
             .colors
             .into_iter()
@@ -206,9 +226,10 @@ impl RenderOnce for ColorPalette {
                 ColorSwatch::new((self.id.clone(), format!("swatch-{ix}")), color)
                     .tooltip(name)
                     .selected(self.selected == Some(color))
+                    .disabled(disabled)
                     .on_click(move |window, cx| {
                         log::info!("color palette {id:?}: {label}");
-                        if let Some(on_change) = &on_change {
+                        if !disabled && let Some(on_change) = &on_change {
                             on_change(color, window, cx);
                         }
                     })

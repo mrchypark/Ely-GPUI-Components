@@ -2,12 +2,14 @@ use std::rc::Rc;
 
 use gpui::{
     Animation, AnimationExt, App, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::*,
 };
 
 use crate::{
+    forms::A11yDisabled,
     motion::{self, Axis, Marker, glide, measure_item, measure_origin, slide},
+    primitives::{FocusRing, tab_stop},
     theme::{ActiveTheme, TextSize},
 };
 
@@ -20,6 +22,7 @@ pub struct Outline {
     items: Vec<(SharedString, SharedString, usize)>,
     current: Option<SharedString>,
     on_select: Option<OnKey>,
+    disabled: bool,
 }
 
 impl Outline {
@@ -29,6 +32,7 @@ impl Outline {
             items: Vec::new(),
             current: None,
             on_select: None,
+            disabled: false,
         }
     }
 
@@ -56,6 +60,12 @@ impl Outline {
         self.on_select = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps headings readable while preventing pointer, keyboard, and AX activation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Outline {
@@ -66,6 +76,20 @@ impl RenderOnce for Outline {
             .as_ref()
             .map(|current| slide((self.id.clone(), "slide"), &keys, current, window, cx));
         let duration = motion::duration(motion::SLOW, cx);
+        let focuses: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                tab_stop(
+                    (self.id.clone(), format!("focus-{key}")).into(),
+                    !self.disabled,
+                    window,
+                    cx,
+                )
+            })
+            .collect();
+        if self.disabled && focuses.iter().any(|focus| focus.is_focused(window)) {
+            window.blur(cx);
+        }
         let theme = cx.theme();
         let colors = &theme.colors;
         let marker = sliding
@@ -94,6 +118,8 @@ impl RenderOnce for Outline {
                 },
             );
         let on_select = self.on_select;
+        let disabled = self.disabled;
+        let touch = theme.touch_mode;
         let rows = self
             .items
             .into_iter()
@@ -102,33 +128,53 @@ impl RenderOnce for Outline {
                 let here = self.current.as_ref() == Some(&key);
                 let (select, id) = (on_select.clone(), self.id.clone());
                 let selector = key.clone();
-                div()
+                let title_selector = key.clone();
+                let focus = &focuses[ix];
+                let row = div()
                     .id((self.id.clone(), format!("item-{key}")))
                     .debug_selector(move || format!("outline-item-{selector}"))
+                    .role(Role::Button)
+                    .aria_label(title.clone())
+                    .aria_selected(here)
                     .relative()
                     .map(|row| theme.touch_target(row))
-                    .py_1()
-                    .pl_3()
-                    .cursor_pointer()
+                    .when(touch, |row| row.py_3().pl_3())
+                    .when(!touch, |row| row.py_1().pl_3())
                     .text_color(if here { colors.fg } else { colors.fg_muted })
                     .when(here, |row| row.font_weight(FontWeight::MEDIUM))
-                    .hover(|style| style.text_color(colors.fg))
-                    .on_click(move |_, window, cx| {
-                        log::info!("outline {id:?}: {key}");
-                        if let Some(select) = &select {
-                            select(&key, window, cx);
-                        }
+                    .when(!disabled, |row| {
+                        row.cursor_pointer()
+                            .track_focus(focus)
+                            .focus_ring(cx)
+                            .hover(|style| style.text_color(colors.fg))
+                            .on_click(move |_, window, cx| {
+                                log::info!("outline {id:?}: {key}");
+                                if let Some(select) = &select {
+                                    select(&key, window, cx);
+                                }
+                            })
                     })
                     .child(
                         div()
-                            .ml(theme.tree_indent() * (level - 1) as f32)
+                            .debug_selector(move || format!("outline-title-{title_selector}"))
+                            .when(touch, |title| {
+                                title.ml(gpui::Pixels::from((level - 1) as f32 * 16.0))
+                            })
+                            .when(!touch, |title| {
+                                title.ml(theme.tree_indent() * (level - 1) as f32)
+                            })
                             .child(title),
                     )
                     .children(
                         sliding
                             .as_ref()
                             .map(|(state, _)| measure_item(state.clone(), ix, Axis::Vertical)),
-                    )
+                    );
+                if disabled {
+                    A11yDisabled::new(row).into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             });
         div()
             .relative()

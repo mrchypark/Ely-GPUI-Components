@@ -8,6 +8,7 @@ use gpui::{
 use super::ansi::{AnsiText, printed};
 use crate::{
     buttons::{ButtonVariant, IconButton},
+    forms::A11yDisabled,
     motion::Spinner,
     primitives::{Disclosure, Icon, IconName},
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
@@ -35,6 +36,7 @@ pub struct CommandBlock {
     folded: bool,
     on_fold: Option<OnFold>,
     on_rerun: Option<Run>,
+    disabled: bool,
 }
 
 impl CommandBlock {
@@ -55,11 +57,18 @@ impl CommandBlock {
             folded: false,
             on_fold: None,
             on_rerun: None,
+            disabled: false,
         }
     }
 
     pub fn folded(mut self, folded: bool) -> Self {
         self.folded = folded;
+        self
+    }
+
+    /// Shows the command and output but makes its controls inert.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -104,10 +113,12 @@ impl RenderOnce for CommandBlock {
                 .into(),
             ),
         };
+        let disabled = self.disabled;
         let copy = |key: &'static str, icon, words: &'static str, text: String| {
             IconButton::new((self.id.clone(), key), icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .tooltip(words)
                 .on_click(move |_, _, cx| {
                     log::info!("command block: {words}");
@@ -117,8 +128,93 @@ impl RenderOnce for CommandBlock {
         let plain = printed(&self.output).0;
         let (fold, folded) = (self.on_fold, self.folded);
         let has_output = !plain.trim().is_empty();
+        let details = div()
+            .debug_selector(|| "terminal-command-details".into())
+            .flex_1()
+            .flex_basis(theme.label_width())
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .debug_selector(|| "terminal-command-command".into())
+                    .font_family(theme.mono_family.clone())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.fg)
+                    .child(self.command.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "terminal-command-metadata".into())
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_2()
+                    .text_color(colors.fg_subtle)
+                    .child(self.cwd)
+                    .child(outcome),
+            );
+        let controls = div()
+            .debug_selector(|| "terminal-command-controls".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .debug_selector(|| "terminal-command-copy-command".into())
+                    .child(copy(
+                        "copy-command",
+                        IconName::Copy,
+                        "Copy command",
+                        self.command.to_string(),
+                    )),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "terminal-command-copy-output".into())
+                    .child(copy(
+                        "copy-output",
+                        IconName::FileText,
+                        "Copy output",
+                        plain,
+                    )),
+            )
+            .children(self.on_rerun.map(|rerun| {
+                IconButton::new((self.id.clone(), "rerun"), IconName::RotateCcw)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .disabled(disabled)
+                    .tooltip("Run again")
+                    .on_click(move |_, window, cx| rerun(window, cx))
+            }))
+            .when(has_output, |controls| {
+                controls.child({
+                    let toggle = div()
+                        .id((self.id.clone(), "fold"))
+                        .debug_selector(|| "terminal-command-fold".into())
+                        .map(|toggle| theme.touch_target(toggle))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!disabled, |toggle| {
+                            toggle.cursor_pointer().when_some(fold, |toggle, fold| {
+                                toggle.on_click(move |_, window, cx| fold(!folded, window, cx))
+                            })
+                        })
+                        .child(Disclosure::new((self.id.clone(), "chevron"), !folded));
+                    if disabled {
+                        A11yDisabled::new(toggle).into_any_element()
+                    } else {
+                        toggle.into_any_element()
+                    }
+                })
+            });
         div()
             .id(self.id.clone())
+            .debug_selector(|| "terminal-command-block".into())
             .flex()
             .flex_col()
             .gap_1()
@@ -132,62 +228,24 @@ impl RenderOnce for CommandBlock {
             .text_size(theme.text_size(TextSize::Sm))
             .child(
                 div()
+                    .debug_selector(|| "terminal-command-header".into())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(mark)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_family(theme.mono_family.clone())
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colors.fg)
-                                    .child(self.command.clone()),
-                            )
-                            .child(div().text_color(colors.fg_subtle).child(self.cwd)),
-                    )
-                    .child(div().text_color(colors.fg_muted).child(outcome))
-                    .child(copy(
-                        "copy-command",
-                        IconName::Copy,
-                        "Copy command",
-                        self.command.to_string(),
-                    ))
-                    .child(copy(
-                        "copy-output",
-                        IconName::FileText,
-                        "Copy output",
-                        plain,
-                    ))
-                    .children(self.on_rerun.map(|rerun| {
-                        IconButton::new((self.id.clone(), "rerun"), IconName::RotateCcw)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .tooltip("Run again")
-                            .on_click(move |_, window, cx| rerun(window, cx))
-                    }))
-                    .when(has_output, |header| {
-                        header.child(
-                            div()
-                                .id((self.id.clone(), "fold"))
-                                .debug_selector(|| "terminal-command-fold".into())
-                                .cursor_pointer()
-                                .map(|toggle| theme.touch_target(toggle))
-                                .when_some(fold, |toggle, fold| {
-                                    toggle.on_click(move |_, window, cx| fold(!folded, window, cx))
-                                })
-                                .child(Disclosure::new((self.id.clone(), "chevron"), !folded)),
-                        )
-                    }),
+                    .child(details)
+                    .child(controls),
             )
             .when(has_output && !folded, |block| {
-                block.child(div().pl_6().child(AnsiText::new(self.output)))
+                block.child(
+                    div()
+                        .debug_selector(|| "terminal-command-output".into())
+                        .min_w_0()
+                        .max_w_full()
+                        .pl_6()
+                        .child(AnsiText::new(self.output)),
+                )
             })
     }
 }

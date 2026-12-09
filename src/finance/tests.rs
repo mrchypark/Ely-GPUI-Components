@@ -181,6 +181,8 @@ fn a_squeezed_converter_keeps_room_for_its_currencies(cx: &mut TestAppContext) {
     assert_eq!(text.size.width, px(26.), "the frame's inset for its name");
 }
 
+mod currency_layout;
+
 fn leg() -> Leg {
     Leg {
         call: true,

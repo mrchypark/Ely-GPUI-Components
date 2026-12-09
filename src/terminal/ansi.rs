@@ -1,8 +1,9 @@
 use std::ops::{Index, Range};
 
 use gpui::{
-    App, FontStyle, FontWeight, HighlightStyle, IntoElement, ParentElement, RenderOnce,
-    SharedString, StrikethroughStyle, Styled, StyledText, UnderlineStyle, Window, div,
+    App, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText,
+    UnderlineStyle, Window, div,
 };
 use vte::ansi::{Attr, Color, Handler, Processor, Rgb};
 
@@ -157,6 +158,9 @@ impl RenderOnce for AnsiText {
             .map(|(range, pen)| (range, pen.style(&ink, rule)))
             .collect();
         div()
+            .id("ansi-text")
+            .role(gpui::Role::Label)
+            .aria_label(text.clone())
             .font_family(theme.mono_family.clone())
             .text_size(theme.text_size(TextSize::Sm))
             .text_color(ink.fg)

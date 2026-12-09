@@ -117,12 +117,17 @@ impl RenderOnce for MessageHeader {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_baseline()
             .gap_2()
             .text_size(theme.text_size(TextSize::Sm))
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.fg)
                     .child(self.name),
@@ -170,14 +175,17 @@ impl RenderOnce for MessageFooter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .text_size(theme.text_size(TextSize::Xs))
             .text_color(theme.colors.fg_subtle)
             .children(self.actions)
             .when(!self.facts.is_empty(), |row| {
-                row.child(div().child(self.facts.join(" · ")))
+                row.child(div().w_full().min_w_0().child(self.facts.join(" · ")))
             })
     }
 }
@@ -230,14 +238,20 @@ impl RenderOnce for MessageBubble {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let body = div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_2()
+            .whitespace_normal()
             .text_size(theme.text_size(TextSize::Base))
             .line_height(relative(1.6))
             .children(self.body);
         match self.role {
             Role::System => div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .justify_center()
                 .py_1()
@@ -246,6 +260,8 @@ impl RenderOnce for MessageBubble {
                 .child(body.text_size(theme.text_size(TextSize::Xs)))
                 .into_any_element(),
             Role::User => div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .gap_3()
                 .child(
@@ -280,6 +296,8 @@ impl RenderOnce for MessageBubble {
                 .children(self.avatar)
                 .into_any_element(),
             Role::Assistant | Role::Error => div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .gap_3()
                 .children(self.avatar)
@@ -329,7 +347,7 @@ impl RenderOnce for ChatContainer {
             .flex()
             .flex_col()
             .bg(theme.colors.bg)
-            .child(div().flex_1().min_h_0().child(self.messages))
+            .child(div().flex_1().min_w_0().min_h_0().child(self.messages))
             .children(self.composer.map(|composer| {
                 div()
                     .flex_none()

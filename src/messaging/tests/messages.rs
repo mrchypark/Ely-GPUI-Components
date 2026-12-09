@@ -1,6 +1,6 @@
 use gpui::{
     Context, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled, TestAppContext,
-    Window, div, px,
+    Window, div, px, size,
 };
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 
@@ -200,6 +200,62 @@ fn a_panel_without_replies_draws_no_rule(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.debug_bounds("thread-panel").is_some());
     assert!(cx.debug_bounds("thread-replies").is_none());
+}
+
+struct MaximumThreadPanel;
+
+impl Render for MaximumThreadPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let message = |id, author, minute| {
+            ChatMessage::new(id, author, at(minute))
+                .zone(TimeZone::UTC)
+                .child("Words should wrap at spaces in this narrow thread column.")
+        };
+        div().size_full().child(
+            ThreadPanel::new("maximum-panel", message("root", "Ana", 0))
+                .chat("design")
+                .child(message("reply", "Ben", 1)),
+        )
+    }
+}
+
+#[gpui::test]
+fn maximum_font_thread_panel_keeps_messages_inside_a_real_column(cx: &mut TestAppContext) {
+    setup(cx);
+    let (_, cx) = cx.add_window_view(|_, _| MaximumThreadPanel);
+    cx.update(|window, _| {
+        window.set_rem_size(px(16.0 * 53.0 / 17.0));
+    });
+    cx.simulate_resize(size(px(402.0), px(900.0)));
+    settle(cx);
+
+    let panel = cx.debug_bounds("thread-panel").expect("thread panel");
+    let body = cx.debug_bounds("thread-panel-body").expect("thread body");
+    assert_eq!(panel.size.width, px(402.0), "the panel fills its host");
+    assert!(
+        body.left() >= panel.left()
+            && body.right() <= panel.right()
+            && body.top() >= panel.top()
+            && body.bottom() <= panel.bottom(),
+        "the scroll body stays in the panel: {panel:?} {body:?}"
+    );
+    for (id, message_selector, content_selector) in [
+        ("root", "message root", "message-content root"),
+        ("reply", "message reply", "message-content reply"),
+    ] {
+        let message = cx.debug_bounds(message_selector).expect("thread message");
+        let content = cx
+            .debug_bounds(content_selector)
+            .expect("thread message content");
+        assert!(
+            message.left() >= panel.left() && message.right() <= panel.right(),
+            "message remains inside the panel: {id} {message:?} {panel:?}"
+        );
+        assert!(
+            content.size.width >= px(150.0),
+            "message text retains a word-width column: {id} {content:?}"
+        );
+    }
 }
 
 #[test]

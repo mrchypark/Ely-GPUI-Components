@@ -36,7 +36,13 @@ pub struct FileChange {
 type OnDecision = Rc<dyn Fn(Decision, &mut Window, &mut App)>;
 
 /// Reject and Accept while the change is proposed; after, a quiet word for how it ended.
-fn verdict(id: &ElementId, state: ChangeState, on_decide: Option<OnFlag>, cx: &App) -> AnyElement {
+fn verdict(
+    id: &ElementId,
+    state: ChangeState,
+    disabled: bool,
+    on_decide: Option<OnFlag>,
+    cx: &App,
+) -> AnyElement {
     let colors = &cx.theme().colors;
     let said = |icon: IconName, word: &'static str, color| {
         div()
@@ -60,12 +66,14 @@ fn verdict(id: &ElementId, state: ChangeState, on_decide: Option<OnFlag>, cx: &A
                     Button::new((id.clone(), "reject"), "Reject")
                         .variant(ButtonVariant::Ghost)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| reject(false, window, cx)),
                 )
                 .child(
                     Button::new((id.clone(), "accept"), "Accept")
                         .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| accept(true, window, cx)),
                 )
                 .into_any_element()
@@ -81,6 +89,7 @@ fn verdict(id: &ElementId, state: ChangeState, on_decide: Option<OnFlag>, cx: &A
 pub struct FileChangeCard {
     id: ElementId,
     change: FileChange,
+    disabled: bool,
     on_decide: Option<OnFlag>,
 }
 
@@ -89,8 +98,14 @@ impl FileChangeCard {
         Self {
             id: id.into(),
             change,
+            disabled: false,
             on_decide: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// `on_decide` gets true to accept, false to reject.
@@ -168,7 +183,13 @@ impl RenderOnce for FileChangeCard {
                             .items_center()
                             .gap_2()
                             .child(DiffStat::new(added, removed))
-                            .child(verdict(&self.id, self.change.state, decide, cx)),
+                            .child(verdict(
+                                &self.id,
+                                self.change.state,
+                                self.disabled,
+                                decide,
+                                cx,
+                            )),
                     ),
             )
             .when(open, |card| {

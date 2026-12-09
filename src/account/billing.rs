@@ -13,7 +13,6 @@ use crate::{
     primitives::IconName,
     theme::{ActiveTheme, ControlSize, TextSize},
     typography::{
-        Ellipsis,
         format::{Separators, currency, number},
         tabular,
     },
@@ -285,6 +284,7 @@ pub struct Invoice {
     pub amount: f64,
     pub currency: SharedString,
     pub state: InvoiceState,
+    pub disabled: bool,
 }
 
 /// Past bills, newest first as given: what each was for and its amount, its date and state below, and a way to download it.
@@ -292,6 +292,7 @@ pub struct Invoice {
 pub struct BillingHistory {
     id: ElementId,
     invoices: Vec<Invoice>,
+    disabled: bool,
     on_download: Option<OnKey>,
 }
 
@@ -300,8 +301,14 @@ impl BillingHistory {
         Self {
             id: id.into(),
             invoices: invoices.into_iter().collect(),
+            disabled: false,
             on_download: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Shows a download button on each.
@@ -315,9 +322,10 @@ impl BillingHistory {
 }
 
 impl RenderOnce for BillingHistory {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = self.id;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (id, disabled) = (self.id, self.disabled);
         let theme = cx.theme();
+        let compact = theme.touch_mode && window.viewport_size().width < window.rem_size() * 48.;
         let rows = self.invoices.iter().enumerate().map(|(ix, invoice)| {
             let (state, tone) = match invoice.state {
                 InvoiceState::Paid => ("Paid", Tone::Success),
@@ -327,65 +335,88 @@ impl RenderOnce for BillingHistory {
             };
             let download = self.on_download.clone().map(|run| {
                 let key = invoice.key.clone();
+                let selector = format!("billing-history-download-{key}");
                 div().flex_none().child(
                     IconButton::new(
                         (id.clone(), format!("download-{}", invoice.key)),
                         IconName::Download,
                     )
                     .size(ControlSize::Sm)
+                    .debug_selector(|| selector)
                     .tooltip("Download")
+                    .disabled(disabled || invoice.disabled)
                     .on_click(move |_, window, cx| {
                         log::info!("billing history: download {key}");
                         run(&key, window, cx);
                     }),
                 )
             });
-            div()
+            let row_selector = format!("billing-history-row-{}", invoice.key);
+            let details_selector = format!("billing-history-details-{}", invoice.key);
+            let description_selector = format!("billing-history-description-{}", invoice.key);
+            let date_selector = format!("billing-history-date-{}", invoice.key);
+            let metadata_selector = format!("billing-history-metadata-{}", invoice.key);
+            let details = div()
+                .debug_selector(|| details_selector)
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .items_center()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| description_selector)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(invoice.description.clone()),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| date_selector)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(theme.text_size(TextSize::Xs))
+                        .text_color(theme.colors.fg_muted)
+                        .child(invoice.date.clone()),
+                );
+            let metadata = div()
+                .debug_selector(|| metadata_selector)
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_1()
+                .child(tabular(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(currency(invoice.amount, &invoice.currency)),
+                ))
+                .child(Badge::new(state).tone(tone));
+            let row = div()
+                .debug_selector(|| row_selector)
+                .flex()
                 .gap_3()
                 .py_2p5()
                 .when(ix > 0, |row| {
                     row.border_t_1().border_color(theme.colors.border)
-                })
-                .child(
+                });
+            if compact {
+                row.flex_col().items_stretch().child(details).child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Ellipsis::new(invoice.description.clone())),
-                                )
-                                .child(tabular(
-                                    div()
-                                        .flex_none()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(currency(invoice.amount, &invoice.currency)),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_size(theme.text_size(TextSize::Xs))
-                                .text_color(theme.colors.fg_muted)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Ellipsis::new(invoice.date.clone())),
-                                )
-                                .child(div().flex_none().child(Badge::new(state).tone(tone))),
-                        ),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(metadata)
+                        .children(download),
                 )
-                .children(download)
+            } else {
+                row.items_start()
+                    .child(details)
+                    .child(metadata)
+                    .children(download)
+            }
         });
         let empty = self.invoices.is_empty().then(|| {
             div()

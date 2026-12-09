@@ -93,6 +93,7 @@ pub struct DatabaseView {
     today: Option<Date>,
     on_open: Option<OnValue>,
     on_status: Option<OnStatus>,
+    disabled: bool,
 }
 
 impl DatabaseView {
@@ -104,6 +105,7 @@ impl DatabaseView {
             today: None,
             on_open: None,
             on_status: None,
+            disabled: false,
         }
     }
 
@@ -136,10 +138,16 @@ impl DatabaseView {
         self.on_status = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for DatabaseView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let id = self.id.clone();
         let today = match self.today {
             Some(day) => day,
@@ -157,6 +165,7 @@ impl RenderOnce for DatabaseView {
                 |switch, each| switch.segment(each.words(), each.words(), Some(each.icon())),
             )
             .size(ControlSize::Sm)
+            .disabled(disabled)
             .on_change({
                 let (id, layout) = (id.clone(), layout.clone());
                 move |words: &SharedString, _, cx| {
@@ -172,7 +181,7 @@ impl RenderOnce for DatabaseView {
         let opener = move |key: SharedString| {
             let open = open.clone();
             move |window: &mut Window, cx: &mut App| {
-                if let Some(open) = &open {
+                if !disabled && let Some(open) = &open {
                     open(&key, window, cx);
                 }
             }
@@ -203,6 +212,7 @@ impl RenderOnce for DatabaseView {
                 });
                 DataTable::new((id.clone(), "table"), columns)
                     .rows(rows.collect::<Vec<_>>())
+                    .disabled(disabled)
                     .into_any_element()
             }
             DatabaseLayout::Board => {
@@ -226,7 +236,7 @@ impl RenderOnce for DatabaseView {
                     })
                     .on_move(move |key, column, _, window, cx| {
                         let status = Status::of_key(column);
-                        if let Some(on_status) = &on_status {
+                        if !disabled && let Some(on_status) = &on_status {
                             on_status(key, status, window, cx);
                         }
                     })

@@ -23,9 +23,11 @@ use crate::{
 pub struct MessageThread {
     id: ElementId,
     replies: usize,
-    last: Timestamp,
+    last: Option<Timestamp>,
+    last_label: Option<SharedString>,
     repliers: Vec<Avatar>,
     on_open: Option<Run>,
+    disabled: bool,
 }
 
 impl MessageThread {
@@ -34,10 +36,32 @@ impl MessageThread {
         Self {
             id: id.into(),
             replies,
-            last,
+            last: Some(last),
+            last_label: None,
             repliers: Vec::new(),
             on_open: None,
+            disabled: false,
         }
+    }
+
+    /// Builds a thread without a timestamp when the caller has no last-reply time.
+    pub fn without_last(id: impl Into<ElementId>, replies: usize) -> Self {
+        assert!(replies > 0, "a thread holds a reply");
+        Self {
+            id: id.into(),
+            replies,
+            last: None,
+            last_label: None,
+            repliers: Vec::new(),
+            on_open: None,
+            disabled: false,
+        }
+    }
+
+    /// Shows caller-provided formatted last-reply text without recomputing it.
+    pub fn last_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.last_label = Some(label.into());
+        self
     }
 
     /// Who replied; the first three show.
@@ -54,6 +78,12 @@ impl MessageThread {
         self.on_open = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the thread summary visible while preventing it from opening.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for MessageThread {
@@ -63,8 +93,11 @@ impl RenderOnce for MessageThread {
         let one = i18n::text(cx, "messaging.reply_singular", &[]);
         let many = i18n::text(cx, "messaging.reply_plural", &[]);
         let count = format::plural(self.replies as u64, &one, &many);
-        let relative = format::relative(self.last, Timestamp::now());
-        let when = i18n::text(cx, "messaging.last_reply", &[("when", &relative)]);
+        let relative = self.last_label.or_else(|| {
+            self.last
+                .map(|last| format::relative(last, Timestamp::now()).into())
+        });
+        let when = relative.map(|when| i18n::text(cx, "messaging.last_reply", &[("when", &when)]));
         let id = self.id.clone();
         div()
             .id(self.id)
@@ -78,7 +111,7 @@ impl RenderOnce for MessageThread {
             .border_1()
             .border_color(gpui::transparent_black())
             .text_size(theme.text_size(TextSize::Sm))
-            .when_some(self.on_open, |row, open| {
+            .when_some(self.on_open.filter(|_| !self.disabled), |row, open| {
                 row.cursor_pointer()
                     .map(|row| theme.touch_target(row))
                     .tab_index(0)
@@ -103,13 +136,13 @@ impl RenderOnce for MessageThread {
                     .text_color(colors.link)
                     .child(count),
             )
-            .child(
+            .children(when.map(|when| {
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_color(colors.fg_subtle)
-                    .child(Ellipsis::new(when)),
-            )
+                    .child(Ellipsis::new(when))
+            }))
     }
 }
 
@@ -122,6 +155,7 @@ pub struct ThreadPanel {
     replies: SmallVec<[AnyElement; 4]>,
     composer: Option<AnyElement>,
     on_close: Option<Run>,
+    disabled: bool,
 }
 
 impl ThreadPanel {
@@ -133,6 +167,7 @@ impl ThreadPanel {
             replies: SmallVec::new(),
             composer: None,
             on_close: None,
+            disabled: false,
         }
     }
 
@@ -144,6 +179,12 @@ impl ThreadPanel {
 
     pub fn composer(mut self, composer: impl IntoElement) -> Self {
         self.composer = Some(composer.into_any_element());
+        self
+    }
+
+    /// Keeps the panel readable without permitting its close control.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -164,11 +205,13 @@ impl RenderOnce for ThreadPanel {
         let theme = cx.theme();
         let colors = &theme.colors;
         let count = self.replies.len();
+        let close_disabled = self.disabled;
         let close = self.on_close.map(|close| {
             let id = self.id.clone();
             IconButton::new((self.id.clone(), "close"), IconName::X)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(close_disabled)
                 .tooltip(i18n::text(cx, "messaging.close_thread", &[]))
                 .on_click(move |_, window, cx| {
                     log::info!("thread panel {id}: close");
@@ -177,6 +220,8 @@ impl RenderOnce for ThreadPanel {
         });
         let head = div()
             .flex_none()
+            .w_full()
+            .min_w_0()
             .flex()
             .items_center()
             .justify_between()
@@ -221,12 +266,18 @@ impl RenderOnce for ThreadPanel {
         let body = on_axis(
             div()
                 .id((self.id.clone(), "body"))
+                .debug_selector(|| "thread-panel-body".into())
                 .flex_1()
+                .w_full()
+                .min_w_0()
                 .min_h_0()
                 .overflow_y_scroll(),
         )
         .child(
             div()
+                .debug_selector(|| "thread-panel-content".into())
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -237,7 +288,10 @@ impl RenderOnce for ThreadPanel {
         );
         div()
             .debug_selector(|| "thread-panel".into())
-            .size_full()
+            .w_full()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
             .flex()
             .flex_col()
             .child(head)
@@ -245,6 +299,8 @@ impl RenderOnce for ThreadPanel {
             .children(self.composer.map(|composer| {
                 div()
                     .flex_none()
+                    .w_full()
+                    .min_w_0()
                     .p_3()
                     .border_t_1()
                     .border_color(colors.border)

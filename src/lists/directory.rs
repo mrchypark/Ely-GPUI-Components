@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cmp::Ordering, rc::Rc};
 
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
@@ -20,158 +20,117 @@ use crate::{
 #[cfg(all(test, feature = "test-support"))]
 mod touch_tests;
 
-/// One entry of a directory: a folder, or a file with its size; both with when they last changed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DirEntry {
-    name: SharedString,
-    size: Option<u64>,
-    modified: Timestamp,
-}
+#[path = "directory/model.rs"]
+mod model;
+pub use model::{DirEntry, DirectorySort, DirectorySortColumn, DirectorySortPolicy};
+pub(crate) use model::{OnClimb, listed, natural_name, path_bar};
+use model::{OnEntry, OnSort, ROW_CHROME, next_sort, ordered, path_bar_with_icons};
+#[cfg(test)]
+use model::{sorted, sorted_with_name};
 
-impl DirEntry {
-    pub fn folder(name: impl Into<SharedString>, modified: Timestamp) -> Self {
-        Self {
-            name: name.into(),
-            size: None,
-            modified,
-        }
-    }
-
-    pub fn file(name: impl Into<SharedString>, size: u64, modified: Timestamp) -> Self {
-        Self {
-            name: name.into(),
-            size: Some(size),
-            modified,
-        }
-    }
-
-    pub fn name(&self) -> &SharedString {
-        &self.name
-    }
-
-    pub fn is_folder(&self) -> bool {
-        self.size.is_none()
-    }
-
-    /// A file's size in bytes; none for a folder.
-    pub fn size(&self) -> Option<u64> {
-        self.size
-    }
-
-    pub fn modified(&self) -> Timestamp {
-        self.modified
-    }
-}
-
-/// A column a listing sorts by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Column {
-    Name,
-    Size,
-    Modified,
-}
-
-/// Each row's side padding and three gaps, in rems, as `ListItem` lays them.
-const ROW_CHROME: f32 = 3.75;
-
-/// Entries as a listing first shows them: folders first, then by name.
-pub(crate) fn listed(entries: Vec<DirEntry>) -> Vec<DirEntry> {
-    sorted(entries, Column::Name, true)
-}
-
-/// A directory's path from the root down as a breadcrumb; a press on a level climbs to it.
-pub(crate) fn path_bar(
-    id: impl Into<ElementId>,
-    path: &[SharedString],
-    on_climb: Option<OnClimb>,
-) -> Breadcrumb {
-    let crumbs = path.iter().enumerate().map(|(ix, name)| {
-        let crumb = Crumb::new(SharedString::from(ix.to_string()), name.clone());
-        if ix == 0 {
-            crumb.icon(IconName::HardDrive)
-        } else {
-            crumb
-        }
-    });
-    Breadcrumb::new(id, crumbs).on_select(move |level, _, window, cx| {
-        if let Some(on_climb) = &on_climb {
-            on_climb(level, window, cx);
-        }
-    })
-}
-
-/// Entries sorted by `column`, folders always first, ties by name.
-fn sorted(mut entries: Vec<DirEntry>, column: Column, ascending: bool) -> Vec<DirEntry> {
-    let by_name = |a: &DirEntry, b: &DirEntry| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    entries.sort_by(|a, b| {
-        let chosen = match column {
-            Column::Name => by_name(a, b),
-            Column::Size => a.size.cmp(&b.size),
-            Column::Modified => a.modified.cmp(&b.modified),
-        };
-        let chosen = if ascending { chosen } else { chosen.reverse() };
-        b.is_folder()
-            .cmp(&a.is_folder())
-            .then(chosen)
-            .then_with(|| by_name(a, b))
-    });
-    entries
-}
-
-type OnEntry = Rc<dyn Fn(&DirEntry, &mut Window, &mut App)>;
-pub(crate) type OnClimb = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// A directory's entries in columns: name, size, and when each changed. A header sorts by its column and a second press reverses it; folders stay first. Touch mode adds Open for the selected entry. Enter or a double press also opens; the path above climbs to an earlier level.
+/// A directory's entries in columns: name, size, and when each changed. Headers sort while keeping folders first; `RestoreOriginal` returns to caller order. Touch mode adds Open for the selected entry. Enter or a double press also opens; the path above climbs to an earlier level.
 #[derive(IntoElement)]
 pub struct DirectoryListing {
     id: ElementId,
     path: Vec<SharedString>,
     entries: Vec<DirEntry>,
     selected: Option<SharedString>,
+    path_icons: Option<Vec<Option<SharedString>>>,
+    open_on_click: bool,
+    natural_name_sort: bool,
+    sort: DirectorySort,
+    sort_policy: DirectorySortPolicy,
     on_select: Option<OnValue>,
+    on_sort: Option<OnSort>,
     on_open: Option<OnEntry>,
     on_climb: Option<OnClimb>,
+    disabled: bool,
 }
 
 impl DirectoryListing {
-    /// `path` names each level from the root down to this directory.
+    /// `path` names each level from the root down to this directory. An empty path omits the breadcrumb.
     pub fn new(
         id: impl Into<ElementId>,
         path: impl IntoIterator<Item = impl Into<SharedString>>,
         entries: impl IntoIterator<Item = DirEntry>,
     ) -> Self {
         let path: Vec<SharedString> = path.into_iter().map(Into::into).collect();
-        assert!(!path.is_empty(), "a listing needs the directory it lists");
         Self {
             id: id.into(),
             path,
             entries: entries.into_iter().collect(),
             selected: None,
+            path_icons: None,
+            open_on_click: false,
+            natural_name_sort: false,
+            sort: DirectorySort::Ascending(DirectorySortColumn::Name),
+            sort_policy: DirectorySortPolicy::Toggle,
             on_select: None,
+            on_sort: None,
             on_open: None,
             on_climb: None,
+            disabled: false,
         }
     }
 
-    /// The entry picked, by name; one no longer listed marks none, yet still replaces a local pick.
-    pub fn selected(mut self, name: impl Into<SharedString>) -> Self {
-        let name = name.into();
-        if !self.entries.iter().any(|entry| entry.name == name) {
+    /// The entry picked, by caller key; one no longer listed marks none, yet still replaces a local pick.
+    pub fn selected(mut self, key: impl Into<SharedString>) -> Self {
+        let key = key.into();
+        if !self.entries.iter().any(|entry| entry.key() == &key) {
             log::error!(
-                "directory listing {:?}: no entry {name}; none picked",
+                "directory listing {:?}: no entry {key}; none picked",
                 self.id
             );
         }
-        self.selected = Some(name);
+        self.selected = Some(key);
         self
     }
 
-    /// Gets the name of the entry picked.
+    /// Opens an enabled touch row on every press instead of showing the touch Open button.
+    pub fn open_on_click(mut self, open_on_click: bool) -> Self {
+        self.open_on_click = open_on_click;
+        self
+    }
+
+    /// Prefixes path labels with caller glyph text and suppresses the default root icon.
+    pub fn path_icons(mut self, path_icons: Vec<Option<SharedString>>) -> Self {
+        self.path_icons = Some(path_icons);
+        self
+    }
+
+    /// Sorts ASCII digit runs by numeric value; locale collation remains platform-specific.
+    pub fn natural_name_sort(mut self, natural_name_sort: bool) -> Self {
+        self.natural_name_sort = natural_name_sort;
+        self
+    }
+
+    /// Sets the initial visible ordering. `Original` keeps the supplied entry order.
+    pub fn sort(mut self, sort: DirectorySort) -> Self {
+        self.sort = sort;
+        self
+    }
+
+    /// Selects the two-state FileExplorer cycle or DataDirectory's original-order cycle.
+    pub fn sort_policy(mut self, policy: DirectorySortPolicy) -> Self {
+        self.sort_policy = policy;
+        self
+    }
+
+    /// Gets the caller key of the entry picked.
     pub fn on_select(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    /// Reports the clicked column and resulting sort after each header action.
+    pub fn on_sort(
+        mut self,
+        handler: impl Fn(DirectorySortColumn, DirectorySort, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_sort = Some(Rc::new(handler));
         self
     }
 
@@ -185,15 +144,25 @@ impl DirectoryListing {
         self.on_climb = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps entries readable while stopping sorting, navigation, selection, and opening.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for DirectoryListing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let order =
-            window.use_keyed_state((self.id.clone(), "order"), cx, |_, _| (Column::Name, true));
+        let disabled = self.disabled;
+        let open_on_click = self.open_on_click;
+        let path_icons = self.path_icons.clone();
+        let natural_name_sort = self.natural_name_sort;
+        let initial_sort = self.sort;
+        let sort = window.use_keyed_state((self.id.clone(), "order"), cx, move |_, _| initial_sort);
         let picked = use_seeded((self.id.clone(), "picked"), self.selected, window, cx);
-        let (column, ascending) = *order.read(cx);
-        let entries = Rc::new(sorted(self.entries, column, ascending));
+        let current_sort = *sort.read(cx);
+        let entries = Rc::new(ordered(self.entries, current_sort, natural_name_sort));
         let theme = cx.theme();
         let touch = theme.touch_mode;
         let colors = &theme.colors;
@@ -204,37 +173,55 @@ impl RenderOnce for DirectoryListing {
             + theme.icon_size(IconSize::Md)
             + rems(ROW_CHROME);
         let now = Timestamp::now();
-        let header = |label: &'static str, this: Column| {
-            let order = order.clone();
+        let header = |label: &'static str, this: DirectorySortColumn| {
+            let sort = sort.clone();
+            let policy = self.sort_policy;
+            let on_sort = self.on_sort.clone();
+            let choose = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                let next = next_sort(*sort.read(cx), this, policy);
+                sort.update(cx, |sort, cx| {
+                    *sort = next;
+                    log::info!("directory listing: sorted by {next:?}");
+                    cx.notify();
+                });
+                if let Some(on_sort) = &on_sort {
+                    on_sort(this, next, window, cx);
+                }
+            };
+            if touch {
+                return Button::new((self.id.clone(), label), label)
+                    .debug_selector(move || format!("directory-sort-{label}"))
+                    .aria_label(format!("Sort by {label}"))
+                    .variant(crate::buttons::ButtonVariant::Ghost)
+                    .size(crate::theme::ControlSize::Sm)
+                    .disabled(disabled)
+                    .when(current_sort.column() == Some(this), |button| {
+                        button.trailing_icon(if current_sort.ascending() == Some(true) {
+                            IconName::ArrowUpNarrowWide
+                        } else {
+                            IconName::ArrowDownWideNarrow
+                        })
+                    })
+                    .on_click(choose)
+                    .into_any_element();
+            }
             div()
                 .id((self.id.clone(), label))
                 .debug_selector(move || format!("directory-sort-{label}"))
-                .when(touch, |header| theme.touch_target(header))
                 .flex()
                 .items_center()
                 .gap_1()
-                .cursor_pointer()
-                .hover(|style| style.text_color(colors.fg))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, _, cx| {
-                    order.update(cx, |order, cx| {
-                        *order = if order.0 == this {
-                            (this, !order.1)
-                        } else {
-                            (this, true)
-                        };
-                        log::info!(
-                            "directory listing: sorted by {:?}, {}",
-                            order.0,
-                            if order.1 { "rising" } else { "falling" }
-                        );
-                        cx.notify();
-                    })
+                .when(!disabled, |header| {
+                    header
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(colors.fg))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(choose)
                 })
                 .child(label)
-                .when(column == this, |header| {
+                .when(current_sort.column() == Some(this), |header| {
                     header.child(
-                        Icon::new(if ascending {
+                        Icon::new(if current_sort.ascending() == Some(true) {
                             IconName::ArrowUpNarrowWide
                         } else {
                             IconName::ArrowDownWideNarrow
@@ -243,9 +230,11 @@ impl RenderOnce for DirectoryListing {
                         .color(colors.fg_muted),
                     )
                 })
+                .into_any_element()
         };
         let heading = div()
             .flex()
+            .when(touch, |heading| heading.flex_wrap())
             .items_center()
             .gap_3()
             .px_3()
@@ -257,83 +246,137 @@ impl RenderOnce for DirectoryListing {
             .child(
                 div()
                     .debug_selector(|| "listing-name".into())
-                    .flex_1()
-                    .child(header("Name", Column::Name)),
+                    .when(!touch, |name| name.flex_1())
+                    .when(touch, |name| name.flex_none())
+                    .child(header("Name", DirectorySortColumn::Name)),
             )
             .child(
                 div()
-                    .w(size_width)
+                    .when(!touch, |size| size.w(size_width))
                     .flex()
                     .justify_end()
-                    .child(header("Size", Column::Size)),
+                    .child(header("Size", DirectorySortColumn::Size)),
             )
             .child(
                 div()
-                    .w(date_width)
+                    .when(!touch, |date| date.w(date_width))
                     .flex()
                     .justify_end()
-                    .child(header("Modified", Column::Modified)),
+                    .child(header("Modified", DirectorySortColumn::Modified)),
             );
         let list = entries.iter().enumerate().fold(
             SelectableList::new((self.id.clone(), "entries"))
+                .disabled(disabled)
                 .selected(picked.read(cx).value.clone()),
             |list, (ix, entry)| {
-                let size = entry
-                    .size
-                    .map(|bytes| format::file_size(bytes, false))
-                    .unwrap_or_else(|| "—".into());
+                let size = entry.formatted_size();
+                let modified = entry.formatted_modified(now);
+                let accessibility_description = [
+                    ((entry.size.is_some()
+                        || entry
+                            .size_label
+                            .as_ref()
+                            .is_some_and(|label| !label.trim().is_empty()))
+                        && !size.trim().is_empty())
+                    .then_some(size.as_str()),
+                    (!modified.trim().is_empty()).then_some(modified.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ");
+                let metadata_selector = entry.key().clone();
+                let size_selector = entry.key().clone();
+                let date_selector = entry.key().clone();
                 let cells = div()
+                    .debug_selector(move || format!("directory-metadata-{metadata_selector}"))
                     .flex()
-                    .gap_3()
+                    .text_size(theme.text_size(TextSize::Sm))
+                    .line_height(gpui::relative(crate::typography::LEADING))
+                    .text_color(colors.fg_muted)
+                    .when(touch, |cells| {
+                        cells
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_3()
+                            .gap_y_1()
+                            .min_w_0()
+                    })
+                    .when(!touch, |cells| cells.gap_3())
                     .child(
                         tabular(div())
-                            .w(size_width)
-                            .flex()
+                            .debug_selector(move || format!("directory-size-{size_selector}"))
+                            .min_w_0()
+                            .when(!touch, |size| size.w(size_width).flex())
+                            .when(touch, |size| {
+                                size.flex_none().max_w_full().whitespace_normal()
+                            })
                             .justify_end()
                             .child(size),
                     )
                     .child(
                         div()
-                            .w(date_width)
-                            .flex()
+                            .debug_selector(move || format!("directory-modified-{date_selector}"))
+                            .min_w_0()
+                            .when(!touch, |date| date.w(date_width).flex())
+                            .when(touch, |date| {
+                                date.flex_none().max_w_full().whitespace_normal()
+                            })
                             .justify_end()
-                            .child(format::relative(entry.modified, now)),
+                            .child(modified.clone()),
                     );
-                let selector = entry.name.clone();
+                let selector = entry.key().clone();
+                let glyph_selector = entry.key().clone();
+                let leading = div()
+                    .debug_selector(move || format!("directory-entry-{selector}"))
+                    .when(touch, |icon| {
+                        icon.min_h(theme.touch_minimum(gpui::Pixels::ZERO))
+                    })
+                    .flex()
+                    .items_center();
+                let leading = if let Some(glyph) = &entry.icon_glyph {
+                    leading.child(
+                        div()
+                            .debug_selector(move || format!("directory-glyph-{glyph_selector}"))
+                            .text_color(colors.fg_muted)
+                            .child(glyph.clone()),
+                    )
+                } else {
+                    leading.child(
+                        Icon::new(if entry.is_folder() {
+                            IconName::Folder
+                        } else {
+                            file_icon(&entry.name, cx)
+                        })
+                        .size(IconSize::Md)
+                        .color(colors.fg_muted),
+                    )
+                };
                 let item =
                     ListItem::new((self.id.clone(), format!("entry-{ix}")), entry.name.clone())
-                        .leading(
-                            div()
-                                .debug_selector(move || format!("directory-entry-{selector}"))
-                                .when(touch, |icon| {
-                                    icon.min_h(theme.touch_minimum(gpui::Pixels::ZERO))
-                                })
-                                .flex()
-                                .items_center()
-                                .child(
-                                    Icon::new(if entry.is_folder() {
-                                        IconName::Folder
-                                    } else {
-                                        file_icon(&entry.name, cx)
-                                    })
-                                    .size(IconSize::Md)
-                                    .color(colors.fg_muted),
-                                ),
-                        )
-                        .trailing(cells);
-                list.row(entry.name.clone(), item)
+                        .leading(leading)
+                        .trailing(cells)
+                        .trailing_below(touch)
+                        .wrap_text(true)
+                        .accessibility_description(accessibility_description);
+                list.row(entry.key().clone(), item)
             },
         );
-        let open = touch.then(|| {
+        let list = if open_on_click {
+            list.activate_on_click()
+        } else {
+            list
+        };
+        let open = (touch && !open_on_click).then(|| {
             let selected = picked
                 .read(cx)
                 .value
                 .as_ref()
-                .and_then(|name| entries.iter().find(|entry| entry.name == *name).cloned());
+                .and_then(|key| entries.iter().find(|entry| entry.key() == key).cloned());
             let on_open = self.on_open.clone();
             Button::new((self.id.clone(), "open"), "Open")
                 .debug_selector(|| "directory-open".into())
-                .disabled(selected.is_none() || on_open.is_none())
+                .disabled(disabled || selected.is_none() || on_open.is_none())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     if let (Some(entry), Some(on_open)) = (&selected, &on_open) {
@@ -347,79 +390,52 @@ impl RenderOnce for DirectoryListing {
             .flex()
             .flex_col()
             .gap_2()
-            .child(path_bar(
-                (self.id.clone(), "path"),
-                &self.path,
-                self.on_climb,
-            ))
+            .children((!self.path.is_empty()).then(|| {
+                path_bar_with_icons(
+                    (self.id.clone(), "path"),
+                    &self.path,
+                    path_icons.as_deref(),
+                    self.on_climb,
+                    disabled,
+                )
+            }))
             .children(open.map(|button| div().flex().child(button)))
             .child(
                 on_axis(div().id((self.id.clone(), "sideways")).overflow_x_scroll()).child(
-                    div().flex().flex_col().min_w(least).child(heading).child(
-                        list.on_change(move |keys, window, cx| {
-                            let Some(name) = keys.first() else {
-                                return;
-                            };
-                            store.update(cx, |picked, cx| {
-                                picked.value = Some(name.clone());
-                                cx.notify();
-                            });
-                            if let Some(on_select) = &on_select {
-                                on_select(name, window, cx);
-                            }
-                        })
-                        .on_activate(move |name, window, cx| {
-                            let entry = shown
-                                .iter()
-                                .find(|entry| entry.name == *name)
-                                .expect("a listed entry");
-                            if let Some(on_open) = &on_open {
-                                on_open(entry, window, cx);
-                            }
-                        }),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(!touch, |listing| listing.min_w(least))
+                        .when(touch, |listing| listing.w_full().min_w_0())
+                        .child(heading)
+                        .child(
+                            list.on_change(move |keys, window, cx| {
+                                let Some(key) = keys.first() else {
+                                    return;
+                                };
+                                store.update(cx, |picked, cx| {
+                                    picked.value = Some(key.clone());
+                                    cx.notify();
+                                });
+                                if let Some(on_select) = &on_select {
+                                    on_select(key, window, cx);
+                                }
+                            })
+                            .on_activate(move |key, window, cx| {
+                                let entry = shown
+                                    .iter()
+                                    .find(|entry| entry.key() == key)
+                                    .expect("a listed entry");
+                                if let Some(on_open) = &on_open {
+                                    on_open(entry, window, cx);
+                                }
+                            }),
+                        ),
                 ),
             )
     }
 }
 
+#[path = "directory/tests.rs"]
 #[cfg(test)]
-mod tests {
-    use jiff::Timestamp;
-
-    use super::{Column, DirEntry, sorted};
-
-    fn names(entries: Vec<DirEntry>) -> Vec<String> {
-        entries
-            .into_iter()
-            .map(|entry| entry.name.to_string())
-            .collect()
-    }
-
-    #[test]
-    fn folders_stay_first_whichever_way_it_sorts() {
-        let at = |seconds: i64| Timestamp::from_second(seconds).expect("a time");
-        let entries = vec![
-            DirEntry::file("notes.md", 900, at(30)),
-            DirEntry::folder("Photos", at(10)),
-            DirEntry::file("archive.zip", 50_000, at(20)),
-            DirEntry::folder("apps", at(40)),
-        ];
-        assert_eq!(
-            names(sorted(entries.clone(), Column::Name, true)),
-            ["apps", "Photos", "archive.zip", "notes.md"]
-        );
-        assert_eq!(
-            names(sorted(entries.clone(), Column::Size, false)),
-            ["apps", "Photos", "archive.zip", "notes.md"]
-        );
-        assert_eq!(
-            names(sorted(entries.clone(), Column::Modified, true)),
-            ["Photos", "apps", "archive.zip", "notes.md"]
-        );
-        assert_eq!(
-            names(sorted(entries, Column::Name, false)),
-            ["Photos", "apps", "notes.md", "archive.zip"]
-        );
-    }
-}
+mod tests;

@@ -4,6 +4,7 @@ use gpui::{
     Context, Entity, IntoElement, KeyBinding, Modifiers, ParentElement, Pixels, Render, Styled,
     TestAppContext, VisualTestContext, Window, canvas, div, point, px,
 };
+use serde_json::Value;
 
 use super::{press, settle};
 use crate::{
@@ -33,6 +34,7 @@ fn setup(cx: &mut TestAppContext) {
 
 /// One change card in a 640px column, its verdicts and the column's height.
 struct Card {
+    disabled: bool,
     verdicts: Vec<bool>,
     height: Rc<Cell<Pixels>>,
 }
@@ -46,11 +48,11 @@ impl Render for Card {
                 .relative()
                 .w(px(640.0))
                 .child(
-                    FileChangeCard::new("card", change("src/theme/lift.rs")).on_decide(
-                        move |accepted, _, cx| {
+                    FileChangeCard::new("card", change("src/theme/lift.rs"))
+                        .disabled(self.disabled)
+                        .on_decide(move |accepted, _, cx| {
                             view.update(cx, |card, _| card.verdicts.push(accepted))
-                        },
-                    ),
+                        }),
                 )
                 .child(
                     canvas(
@@ -72,6 +74,7 @@ fn a_press_on_accept_decides_and_leaves_the_card_shut(cx: &mut TestAppContext) {
     let height = Rc::new(Cell::new(Pixels::ZERO));
     let seen = height.clone();
     let (view, cx) = cx.add_window_view(|_, _| Card {
+        disabled: false,
         verdicts: Vec::new(),
         height: seen,
     });
@@ -88,6 +91,57 @@ fn a_press_on_accept_decides_and_leaves_the_card_shut(cx: &mut TestAppContext) {
     cx.simulate_click(chevron, Modifiers::none());
     settle(cx);
     assert!(height.get() > shut, "the header opens the diff");
+}
+
+#[gpui::test]
+fn disabled_card_verdicts_are_visible_ax_disabled_and_inert(cx: &mut TestAppContext) {
+    setup(cx);
+    let height = Rc::new(Cell::new(Pixels::ZERO));
+    let seen = height.clone();
+    let (view, cx) = cx.add_window_view(|_, _| Card {
+        disabled: true,
+        verdicts: Vec::new(),
+        height: seen,
+    });
+    settle(cx);
+
+    let accept = point(px(640.0 - 16.0), height.get() / 2.0);
+    cx.simulate_mouse_move(accept, None, Modifiers::none());
+    cx.simulate_click(accept, Modifiers::none());
+    settle(cx);
+    assert!(
+        view.read_with(cx, |card, _| card.verdicts.is_empty()),
+        "disabled Accept must not decide"
+    );
+
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("a tree was captured")),
+    )
+    .expect("accessibility tree JSON");
+    let controls: Vec<_> = tree["nodes"]
+        .as_object()
+        .expect("accessibility nodes")
+        .values()
+        .filter(|node| {
+            ["Reject", "Accept"].contains(&node["aria"]["label"].as_str().unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(
+        controls.len(),
+        2,
+        "disabled verdict controls remain visible: {tree}"
+    );
+    assert!(
+        controls.iter().all(|node| {
+            node["aria"]["description"] == "Unavailable"
+                && !node["aria"]["on_action"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|action| action == "Click" || action == "Focus")
+        }),
+        "disabled verdict control semantics: {controls:?}"
+    );
 }
 
 /// Three proposed changes under review, and the decisions made.

@@ -41,6 +41,7 @@ pub(super) fn snoozes(now: Timestamp, zone: &TimeZone) -> Vec<(String, Timestamp
 pub struct SnoozePicker {
     id: ElementId,
     zone: Option<TimeZone>,
+    disabled: bool,
     on_snooze: Option<OnTime>,
 }
 
@@ -49,6 +50,7 @@ impl SnoozePicker {
         Self {
             id: id.into(),
             zone: None,
+            disabled: false,
             on_snooze: None,
         }
     }
@@ -56,6 +58,12 @@ impl SnoozePicker {
     /// The zone its times read in; the system's otherwise.
     pub fn zone(mut self, zone: TimeZone) -> Self {
         self.zone = Some(zone);
+        self
+    }
+
+    /// Keeps Snooze visible without allowing a time to be picked.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -71,6 +79,7 @@ impl SnoozePicker {
 
 impl RenderOnce for SnoozePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("snooze picker"));
@@ -80,6 +89,9 @@ impl RenderOnce for SnoozePicker {
             .fold(Menu::new(), |menu, (name, at)| {
                 let on_snooze = self.on_snooze.clone();
                 menu.item(MenuItem::new(name).on_click(move |window, cx| {
+                    if disabled {
+                        return;
+                    }
                     log::info!("snooze picker: until {at}");
                     if let Some(on_snooze) = &on_snooze {
                         on_snooze(at, window, cx);
@@ -87,7 +99,7 @@ impl RenderOnce for SnoozePicker {
                 }))
             })
             .separator()
-            .item(pick_item("snooze picker", &picking));
+            .item(pick_item("snooze picker", &picking, disabled));
         let dialog = time_dialog(
             &self.id,
             &picking,
@@ -98,11 +110,16 @@ impl RenderOnce for SnoozePicker {
             },
             &zone,
             self.on_snooze.clone(),
+            disabled,
             cx,
         );
         div()
             .flex_none()
-            .child(DropdownMenu::new(self.id.clone(), "Snooze", menu).icon(IconName::Clock))
+            .child(
+                DropdownMenu::new(self.id.clone(), "Snooze", menu)
+                    .icon(IconName::Clock)
+                    .disabled(disabled),
+            )
             .children(dialog)
     }
 }

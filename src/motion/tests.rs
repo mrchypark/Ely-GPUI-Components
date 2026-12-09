@@ -169,7 +169,11 @@ impl gpui::RenderOnce for Marker {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let state = window.use_keyed_state(self.key, cx, |_, _| ());
         self.seen.borrow_mut().insert(self.key, state.entity_id());
-        div().h(px(20.0)).child(self.key)
+        let key = self.key;
+        div()
+            .debug_selector(move || format!("motion row {key}"))
+            .h(px(20.0))
+            .child(key)
     }
 }
 
@@ -271,12 +275,29 @@ fn a_row_marked_gone_is_reported_once(cx: &mut TestAppContext) {
 fn dragging_a_row_down_moves_it_past_the_rows_it_passes(cx: &mut TestAppContext) {
     let (view, cx) = stage(cx);
     let at = |y: f32| point(px(100.0), px(y));
-    cx.simulate_mouse_move(at(10.0), None, Modifiers::none());
-    cx.simulate_mouse_down(at(10.0), gpui::MouseButton::Left, Modifiers::none());
+    let source = cx
+        .debug_bounds("motion row one")
+        .expect("the first reorder row");
+    let root = cx.debug_bounds("reorder-root").expect("the reorder root");
+    let start = at(10.0);
+    cx.simulate_mouse_move(start, None, Modifiers::none());
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
     for y in [16.0, 30.0, 45.0, 50.0] {
         cx.simulate_mouse_move(at(y), Some(gpui::MouseButton::Left), Modifiers::none());
         cx.run_until_parked();
+        if y == 30.0 {
+            assert!(
+                cx.update(|_, cx| cx.has_active_drag()),
+                "drag did not start after crossing its threshold; root={root:?}, row={source:?}, start={start:?}, pointer={:?}",
+                at(y)
+            );
+        }
     }
+    assert!(
+        cx.update(|_, cx| cx.has_active_drag()),
+        "drag ended before mouse up; root={root:?}, row={source:?}, start={start:?}, pointer={:?}",
+        at(50.0)
+    );
     cx.simulate_mouse_up(at(50.0), gpui::MouseButton::Left, Modifiers::none());
     settle(cx);
     let (order, log) = view.read_with(cx, |stage, _| (stage.order.clone(), stage.log.clone()));

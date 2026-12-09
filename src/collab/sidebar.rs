@@ -29,6 +29,7 @@ pub struct CommentSidebar {
     on_select: Option<OnValue>,
     on_resolve: Option<OnThreadFlag>,
     on_react: Option<OnThreadReact>,
+    disabled: bool,
 }
 
 impl CommentSidebar {
@@ -48,6 +49,7 @@ impl CommentSidebar {
             on_select: None,
             on_resolve: None,
             on_react: None,
+            disabled: false,
         }
     }
 
@@ -89,6 +91,12 @@ impl CommentSidebar {
         self.on_react = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps threads readable while preventing selection and nested actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for CommentSidebar {
@@ -109,6 +117,7 @@ impl RenderOnce for CommentSidebar {
                 if resolved { "resolved" } else { "open" },
             )
             .size(ControlSize::Sm)
+            .disabled(self.disabled)
             .segment(
                 "open",
                 i18n::text(cx, "comments.open", &[("n", &open.to_string())]),
@@ -164,6 +173,7 @@ impl RenderOnce for CommentSidebar {
                     overlay.usable_bounds(bounds)
                 })
                 .active(active);
+            item = item.disabled(self.disabled);
             if active && let Some((field, send)) = &self.reply {
                 let send = send.clone();
                 item = item.reply(field, move |window, cx| send(window, cx));
@@ -177,7 +187,7 @@ impl RenderOnce for CommentSidebar {
                 item =
                     item.on_react(move |ix, emoji, window, cx| react(&key, ix, emoji, window, cx));
             }
-            let select = self.on_select.clone().filter(|_| !active);
+            let select = self.on_select.clone().filter(|_| !active && !self.disabled);
             let row = key.clone();
             div()
                 .id((self.id.clone(), format!("pick-{key}")))

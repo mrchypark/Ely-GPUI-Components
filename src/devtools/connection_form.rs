@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ElementId, Entity, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div,
+    App, AppContext as _, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 
 use super::connections::{Connection, Engine};
@@ -11,6 +12,7 @@ use crate::{
     feedback::InlineMessage,
     forms::{Choice, FormField, Input, PasswordInput, Select, Switch, TextInput},
     primitives::Severity,
+    theme::ActiveTheme,
 };
 
 type OnConnection = Rc<dyn Fn(Connection, &mut Window, &mut App)>;
@@ -20,7 +22,7 @@ type OnConnection = Rc<dyn Fn(Connection, &mut Window, &mut App)>;
 pub enum TestState {
     Testing,
     /// It answered, in so many milliseconds.
-    Passed(u32),
+    Passed(f64),
     Failed(SharedString),
 }
 
@@ -109,6 +111,7 @@ impl Fields {
 pub struct ConnectionForm {
     id: ElementId,
     connection: Connection,
+    disabled: bool,
     test: Option<TestState>,
     on_test: Option<OnConnection>,
     on_save: Option<OnConnection>,
@@ -119,10 +122,17 @@ impl ConnectionForm {
         Self {
             id: id.into(),
             connection,
+            disabled: false,
             test: None,
             on_test: None,
             on_save: None,
         }
+    }
+
+    /// Prevents changing the connection or sending a test or save request.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// What the owner's last try came to.
@@ -150,7 +160,11 @@ impl ConnectionForm {
 
 impl RenderOnce for ConnectionForm {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (id, connection) = (self.id, self.connection);
+        let (id, connection, disabled) = (self.id, self.connection, self.disabled);
+        let theme = cx.theme();
+        let compact = theme.touch_mode
+            && window.viewport_size().width
+                < theme.touch_compact_width().max(window.rem_size() * 30.);
         let fields = window.use_keyed_state((id.clone(), "fields"), cx, |window, cx| {
             Fields::filled(&connection, window, cx)
         });
@@ -158,6 +172,18 @@ impl RenderOnce for ConnectionForm {
             log::info!("connection form: filled from {}", connection.key);
             let fresh = Fields::filled(&connection, window, cx);
             fields.update(cx, |fields, _| *fields = fresh);
+        }
+        for input in [
+            fields.read(cx).name.clone(),
+            fields.read(cx).host.clone(),
+            fields.read(cx).database.clone(),
+            fields.read(cx).user.clone(),
+            fields.read(cx).password.clone(),
+            fields.read(cx).port.clone(),
+        ] {
+            if input.read(cx).is_disabled() != disabled {
+                input.update(cx, |input, cx| input.set_disabled(disabled, cx));
+            }
         }
         let now = fields.read(cx);
         let (engine, tls) = (now.engine, now.tls);
@@ -182,7 +208,11 @@ impl RenderOnce for ConnectionForm {
         let testing = self.test == Some(TestState::Testing);
         let (chosen, switched) = (fields.clone(), fields.clone());
         let field = |key: &'static str, label: &'static str, control: gpui::AnyElement| {
-            FormField::new((id.clone(), key), label).child(control)
+            FormField::new((id.clone(), key), label).child(
+                div()
+                    .debug_selector(move || format!("connection-form-input-{key}"))
+                    .child(control),
+            )
         };
         let ask = |handler: Option<OnConnection>, what: &'static str| {
             let (fields, from) = (fields.clone(), connection.clone());
@@ -194,14 +224,31 @@ impl RenderOnce for ConnectionForm {
                 }
             }
         };
-        let message = self.test.map(|test| match test {
-            TestState::Testing => InlineMessage::new(Severity::Info, "Trying the connection…"),
-            TestState::Passed(ms) => {
-                InlineMessage::new(Severity::Success, format!("Connected in {ms} ms"))
-            }
-            TestState::Failed(why) => InlineMessage::new(Severity::Danger, why),
+        let message = self.test.map(|test| {
+            let (severity, text): (_, SharedString) = match test {
+                TestState::Testing => (Severity::Info, "Trying the connection…".into()),
+                TestState::Passed(ms) => {
+                    let number = serde_json::Number::from_f64(ms)
+                        .map(|number| number.to_string())
+                        .unwrap_or_else(|| "unknown".into());
+                    let number = number.strip_suffix(".0").unwrap_or(&number);
+                    (
+                        Severity::Success,
+                        format!("Connected in {number} ms").into(),
+                    )
+                }
+                TestState::Failed(why) => (Severity::Danger, why),
+            };
+            div()
+                .id((id.clone(), "test-status"))
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .min_w_0()
+                .max_w_full()
+                .child(InlineMessage::new(severity, text))
         });
         div()
+            .debug_selector(|| "connection-form".into())
             .flex()
             .flex_col()
             .gap_4()
@@ -216,6 +263,7 @@ impl RenderOnce for ConnectionForm {
                         .map(|engine| Choice::new(engine.name(), engine.name())),
                 )
                 .selected(engine.name())
+                .disabled(disabled)
                 .on_change(move |value, _, cx| {
                     chosen.update(cx, |fields, cx| {
                         fields.engine = Engine::named(value);
@@ -231,22 +279,32 @@ impl RenderOnce for ConnectionForm {
             .children(file.then(|| field("file", "File", Input::new(&database).into_any_element())))
             .children((!file).then(|| {
                 div()
+                    .debug_selector(|| "connection-form-host-port".into())
                     .flex()
-                    .flex_wrap()
+                    .when(compact, |row| row.flex_col())
                     .gap_3()
-                    .child(div().flex_1().min_w_40().child(field(
-                        "host",
-                        "Host",
-                        Input::new(&host).into_any_element(),
-                    )))
-                    .child(div().w_32().flex_none().child({
-                        let mut port = FormField::new((id.clone(), "port"), "Port")
-                            .child(Input::new(&port_field).invalid(!good_port));
-                        if !good_port {
-                            port = port.error("From 1 to 65535");
-                        }
-                        port
-                    }))
+                    .child(
+                        div()
+                            .debug_selector(|| "connection-form-host".into())
+                            .flex_1()
+                            .min_w_0()
+                            .when(compact, |field| field.w_full())
+                            .child(field("host", "Host", Input::new(&host).into_any_element())),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "connection-form-port".into())
+                            .when(compact, |field| field.w_full())
+                            .when(!compact, |field| field.w_32().flex_none())
+                            .child({
+                                let mut port = FormField::new((id.clone(), "port"), "Port")
+                                    .child(Input::new(&port_field).invalid(!good_port));
+                                if !good_port {
+                                    port = port.error("From 1 to 65535");
+                                }
+                                port
+                            }),
+                    )
             }))
             .children((!file).then(|| {
                 field(
@@ -266,6 +324,7 @@ impl RenderOnce for ConnectionForm {
             .children((!file).then(|| {
                 Switch::new((id.clone(), "tls"), tls)
                     .label("Use TLS")
+                    .disabled(disabled)
                     .on_change(move |on, _, cx| {
                         switched.update(cx, |fields, cx| {
                             fields.tls = on;
@@ -276,19 +335,25 @@ impl RenderOnce for ConnectionForm {
             .children(message)
             .child(
                 div()
+                    .debug_selector(|| "connection-form-actions".into())
                     .flex()
-                    .justify_end()
+                    .when(compact, |actions| actions.flex_col().w_full())
+                    .when(!compact, |actions| actions.justify_end())
                     .gap_2()
                     .child(
                         Button::new((id.clone(), "test"), "Test")
+                            .debug_selector(|| "connection-form-test".into())
                             .variant(ButtonVariant::Secondary)
-                            .disabled(!ready || testing)
+                            .when(compact, |button| button.full_width())
+                            .disabled(disabled || !ready || testing)
                             .on_click(ask(self.on_test, "test")),
                     )
                     .child(
                         Button::new((id, "save"), "Save")
+                            .debug_selector(|| "connection-form-save".into())
                             .variant(ButtonVariant::Primary)
-                            .disabled(!ready)
+                            .when(compact, |button| button.full_width())
+                            .disabled(disabled || !ready)
                             .on_click(ask(self.on_save, "save")),
                     ),
             )

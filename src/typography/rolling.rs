@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::{
     Animation, AnimationExt, App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, Styled, Window, div,
@@ -36,6 +38,9 @@ pub struct AnimatedNumber {
     color: Option<Hsla>,
     tween: Tween,
     size: TextSize,
+    initial: Option<f64>,
+    duration: Option<Duration>,
+    values: Vec<f64>,
 }
 
 impl AnimatedNumber {
@@ -48,6 +53,9 @@ impl AnimatedNumber {
             color: None,
             tween: Tween::Roll,
             size: TextSize::Xxl,
+            initial: None,
+            duration: None,
+            values: Vec::new(),
         }
     }
 
@@ -78,6 +86,27 @@ impl AnimatedNumber {
         self.size = size;
         self
     }
+
+    /// Uses `from` on the first render instead of synthesizing the target value.
+    pub fn from(mut self, value: f64) -> Self {
+        self.initial = Some(value);
+        self
+    }
+
+    /// Caps the caller duration at the web contract's ten-second maximum.
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = Some(duration.min(Duration::from_secs(10)));
+        self
+    }
+
+    /// Cycles through declared values using the same 1.6-second cadence as Go.
+    pub fn values(mut self, values: impl IntoIterator<Item = f64>) -> Self {
+        self.values = values
+            .into_iter()
+            .filter(|value| value.is_finite())
+            .collect();
+        self
+    }
 }
 
 /// Zero-pads `text` to `width` characters, after its minus sign.
@@ -99,11 +128,33 @@ fn align(from: &str, to: &str) -> (Vec<char>, Vec<char>) {
     (pad(from), pad(to))
 }
 
+fn declared_value(values: &[f64], phase: f32, duration: Duration) -> f64 {
+    let progress =
+        (phase.rem_euclid(1.0) * values.len() as f32).min(values.len() as f32 - f32::EPSILON);
+    // Go shows values[0] for one cadence before its first setInterval tick.
+    if progress < 1.0 {
+        return values[0];
+    }
+    let transition = progress - 1.0;
+    let index = transition.floor() as usize;
+    let next = (index + 1) % values.len();
+    let segment = transition - index as f32;
+    let active = duration.as_secs_f32() / 1.6;
+    let normalized = if active > 0.0 {
+        (segment / active).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let eased = motion::ease_out_cubic(normalized);
+    values[index] + (values[next] - values[index]) * f64::from(eased)
+}
+
 impl RenderOnce for AnimatedNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let value = self.value;
+        let value = self.values.first().copied().unwrap_or(self.value);
+        let initial = self.initial.unwrap_or(value);
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Change {
-            from: value,
+            from: initial,
             to: value,
             generation: 0,
         });
@@ -121,7 +172,7 @@ impl RenderOnce for AnimatedNumber {
         let (decimals, pad) = (self.decimals, self.pad);
         let text =
             move |number: f64| padded(&format::number(number, decimals, Separators::EN), pad);
-        let duration = motion::duration(motion::SLOW * 2, cx);
+        let duration = motion::duration(self.duration.unwrap_or(motion::SLOW * 2), cx);
         let theme = cx.theme();
         let size = theme.text_size(self.size);
         let scale = window.scale_factor();
@@ -136,6 +187,25 @@ impl RenderOnce for AnimatedNumber {
             .text_size(size)
             .line_height(line)
             .text_color(self.color.unwrap_or(theme.colors.fg));
+
+        if self.values.len() > 1 {
+            let values = self.values;
+            if theme.reduced_motion || duration.is_zero() {
+                return row.child(sequence_text_for(values[0], decimals, pad));
+            }
+            let cycle = Duration::from_millis(1_600 * values.len() as u64);
+            return row.child(div().with_animation(
+                ("declared-values", generation),
+                Animation::new(cycle).repeat(),
+                move |label, t| {
+                    label.child(sequence_text_for(
+                        declared_value(&values, t, duration),
+                        decimals,
+                        pad,
+                    ))
+                },
+            ));
+        }
 
         if self.tween == Tween::Count {
             return row.child(div().with_animation(
@@ -189,9 +259,15 @@ impl RenderOnce for AnimatedNumber {
     }
 }
 
+fn sequence_text_for(number: f64, decimals: usize, pad: usize) -> String {
+    padded(&format::number(number, decimals, Separators::EN), pad)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{align, padded};
+    use std::time::Duration;
+
+    use super::{AnimatedNumber, align, declared_value, padded};
 
     #[test]
     fn padding_keeps_the_minus_first() {
@@ -205,5 +281,26 @@ mod tests {
         let (from, to) = align("999", "1,000");
         assert_eq!(from.iter().collect::<String>(), "  999");
         assert_eq!(to.iter().collect::<String>(), "1,000");
+    }
+
+    #[test]
+    fn declared_animation_configuration_keeps_from_duration_and_values() {
+        let number = AnimatedNumber::new("declared", 9.0)
+            .from(2.0)
+            .duration(Duration::from_secs(20))
+            .values([9.0, 12.0]);
+        assert_eq!(number.initial, Some(2.0));
+        assert_eq!(number.duration, Some(Duration::from_secs(10)));
+        assert_eq!(number.values, [9.0, 12.0]);
+    }
+
+    #[test]
+    fn declared_values_reach_each_target_within_its_active_duration() {
+        let values = [2.0, 10.0];
+        let duration = Duration::from_millis(320);
+        assert_eq!(declared_value(&values, 0.0, duration), 2.0);
+        assert_eq!(declared_value(&values, 0.2, duration), 2.0);
+        assert_eq!(declared_value(&values, 0.5, duration), 2.0);
+        assert_eq!(declared_value(&values, 0.6, duration), 10.0);
     }
 }

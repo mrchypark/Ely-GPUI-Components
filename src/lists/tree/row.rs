@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     buttons::{ButtonVariant, IconButton},
-    forms::{Editing, Input, check_mark},
+    forms::{A11yDisabled, Editing, Input, check_mark},
     lists::select::Pick,
     motion::{self, Spinner},
     primitives::{Disclosure, DragGhost, Icon, IconName},
@@ -38,6 +38,7 @@ pub(super) struct Rows {
     pub activate: OnRow,
     pub rename: Option<OnRow>,
     pub on_move: Option<OnMove>,
+    pub disabled: bool,
 }
 
 pub(super) fn draw(
@@ -112,6 +113,7 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
         Shown::Loading => (None, None),
     };
     let selected = rows.selected.contains(&key);
+    let disabled = rows.disabled;
     let (toggle, pick, activate, focus) = (
         rows.toggle.clone(),
         rows.pick.clone(),
@@ -140,9 +142,11 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
                 (rows.id.clone(), format!("chevron-{key}")),
                 open,
             ))
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                cx.stop_propagation();
-                toggle(&shut, !open, cx);
+            .when(!disabled, |slot| {
+                slot.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    toggle(&shut, !open, cx);
+                })
             })
         });
     let body: AnyElement = match field {
@@ -170,7 +174,7 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
     let rename_controls = rows
         .rename
         .as_ref()
-        .filter(|_| theme.touch_mode && (!rename_active || renaming))
+        .filter(|_| !rows.disabled && theme.touch_mode && (!rename_active || renaming))
         .map(|rename| {
             let action = |name: &'static str, label: &'static str, icon| {
                 let key = key.clone();
@@ -223,7 +227,7 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
             .border_t_2()
             .border_color(colors.accent)
     };
-    div()
+    let row = div()
         .id((rows.id.clone(), format!("node-{key}")))
         .role(Role::TreeItem)
         .aria_label(label.clone())
@@ -302,21 +306,23 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
                     .border_color(colors.focus),
             )
         })
-        .on_click(move |event, window, cx| {
-            window.focus(&focus, cx);
-            if event.click_count() == 2 {
-                activate(ix, window, cx);
-                return;
-            }
-            let held = event.modifiers();
-            let how = match (held.shift, held.platform) {
-                (true, _) => Pick::Range,
-                (false, true) => Pick::Toggle,
-                _ => Pick::One,
-            };
-            pick(ix, how, window, cx);
+        .when(!rows.disabled, |row| {
+            row.on_click(move |event, window, cx| {
+                window.focus(&focus, cx);
+                if event.click_count() == 2 {
+                    activate(ix, window, cx);
+                    return;
+                }
+                let held = event.modifiers();
+                let how = match (held.shift, held.platform) {
+                    (true, _) => Pick::Range,
+                    (false, true) => Pick::Toggle,
+                    _ => Pick::One,
+                };
+                pick(ix, how, window, cx);
+            })
         })
-        .when(!renaming, |row| {
+        .when(!rows.disabled && !renaming, |row| {
             row.on_drag(
                 TreeDrag {
                     owner,
@@ -327,6 +333,9 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
             )
         })
         .on_drag_move(move |event: &DragMoveEvent<TreeDrag>, _, cx| {
+            if disabled {
+                return;
+            }
             let drag = event.drag(cx);
             if drag.owner != owner || !event.bounds.contains(&event.event.position) {
                 return;
@@ -344,7 +353,7 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
         .on_drop({
             let nav = rows.nav.clone();
             move |drag: &TreeDrag, window, cx| {
-                if drag.owner != owner {
+                if disabled || drag.owner != owner {
                     return;
                 }
                 let landed = nav.update(cx, |nav, cx| {
@@ -358,8 +367,12 @@ fn row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement 
                     on_move(&drag.key, &target, at, window, cx);
                 }
             }
-        })
-        .into_any_element()
+        });
+    if disabled {
+        A11yDisabled::new(row).into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 /// The row under a pending node while its children come.

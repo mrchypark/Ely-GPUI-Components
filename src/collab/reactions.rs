@@ -129,6 +129,7 @@ pub struct Reactions {
     id: ElementId,
     reactions: Vec<Reaction>,
     on_toggle: Option<OnValue>,
+    disabled: bool,
 }
 
 impl Reactions {
@@ -144,7 +145,14 @@ impl Reactions {
             id: id.into(),
             reactions: reactions.into_iter().collect(),
             on_toggle: None,
+            disabled: false,
         }
+    }
+
+    /// Shows reactions without permitting a toggle or opening the picker.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Gets the emoji to toggle, from a chip or the picker.
@@ -184,31 +192,39 @@ impl RenderOnce for Reactions {
                         colors.border
                     })
                     .when(reaction.mine, |chip| chip.bg(colors.focus.opacity(0.1)))
-                    .tab_index(0)
-                    .focus_ring(cx)
-                    .cursor_pointer()
+                    .when(!self.disabled, |chip| {
+                        chip.tab_index(0).focus_ring(cx).cursor_pointer()
+                    })
                     .text_size(theme.text_size(TextSize::Xs))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .when_some(toggle, |chip, toggle| {
-                        chip.on_click(move |_, window, cx| {
-                            log::info!("reactions: toggle {emoji}");
-                            toggle(&emoji, window, cx)
-                        })
-                    })
+                    .when_some(
+                        (!self.disabled).then_some(toggle).flatten(),
+                        |chip, toggle| {
+                            chip.on_click(move |_, window, cx| {
+                                log::info!("reactions: toggle {emoji}");
+                                toggle(&emoji, window, cx)
+                            })
+                        },
+                    )
                     .child(reaction.emoji.clone())
                     .child(
                         tabular(div().text_color(colors.fg_muted))
                             .child(format!("{}", reaction.count)),
                     )
             }))
-            .children(self.on_toggle.map(|toggle| {
-                ReactionPicker::new((self.id.clone(), "add"), move |emoji, window, cx| {
-                    toggle(emoji, window, cx)
-                })
-                .when_some(self.usable_bounds, |overlay, bounds| {
-                    overlay.usable_bounds(bounds)
-                })
-            }))
+            .children(
+                (!self.disabled)
+                    .then_some(self.on_toggle)
+                    .flatten()
+                    .map(|toggle| {
+                        ReactionPicker::new((self.id.clone(), "add"), move |emoji, window, cx| {
+                            toggle(emoji, window, cx)
+                        })
+                        .when_some(self.usable_bounds, |overlay, bounds| {
+                            overlay.usable_bounds(bounds)
+                        })
+                    }),
+            )
     }
 }
 

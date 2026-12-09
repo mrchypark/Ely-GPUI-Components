@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, ElementId, EmptyView, Entity, EntityId, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*,
+    App, AppContext as _, Bounds, DispatchPhase, ElementId, EmptyView, Entity, EntityId,
+    HitboxBehavior, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase,
+    Window, canvas, div, prelude::*,
 };
 
 use super::{
@@ -22,125 +23,10 @@ use super::{
 use crate::{forms::Editing, primitives::tab_stop, theme::ActiveTheme};
 
 /// A drag on a tool layer, and whose layer it is.
-struct Tracing {
-    owner: EntityId,
-}
-
-/// A layer over an InfiniteCanvas where its tools work. Select presses a shape, Shift adds to the selection, a drag moves it and snaps its edges to others, a handle resizes it, and a drag on empty space draws a SelectionBox. The shape tools draw by a drag, Shift keeping them square; the pen adds a point per press and a double press ends the path; text drops a line where pressed; the brush strokes a path; a note drops where pressed; the connector links the shape pressed to the one released on. A double press with Select writes on a shape: a text's or a note's words, or any other's label. A press focuses the layer, where Delete or Backspace asks to delete the selection and Escape lets it go. A drag may end anywhere, in the layer or out of it. Everything asks the owner; the hand leaves the canvas to pan.
-#[derive(IntoElement)]
-pub struct ToolLayer {
-    id: ElementId,
-    tool: Tool,
-    viewport: Viewport,
-    shapes: Vec<Shape>,
-    selected: Vec<SharedString>,
-    brush: Brush,
-    on_select: Option<OnKeys>,
-    on_draw: Option<OnDraw>,
-    on_move: Option<OnMove>,
-    on_resize: Option<OnResize>,
-    on_link: Option<OnPair>,
-    on_text: Option<OnPair>,
-    on_delete: Option<OnKeys>,
-}
-
-impl ToolLayer {
-    pub fn new(
-        id: impl Into<ElementId>,
-        tool: Tool,
-        viewport: Viewport,
-        shapes: impl IntoIterator<Item = Shape>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            tool,
-            viewport,
-            shapes: shapes.into_iter().collect(),
-            selected: Vec::new(),
-            brush: Brush { size: 4.0, hue: 0 },
-            on_select: None,
-            on_draw: None,
-            on_move: None,
-            on_resize: None,
-            on_link: None,
-            on_text: None,
-            on_delete: None,
-        }
-    }
-
-    pub fn selected(mut self, keys: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
-        self.selected = keys.into_iter().map(Into::into).collect();
-        self
-    }
-
-    pub fn brush(mut self, brush: Brush) -> Self {
-        self.brush = brush;
-        self
-    }
-
-    /// Gets the keys selected after each press or marquee.
-    pub fn on_select(
-        mut self,
-        handler: impl Fn(&[SharedString], &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets a new shape's kind and frame, for the owner to key and keep.
-    pub fn on_draw(
-        mut self,
-        handler: impl Fn(ShapeKind, Frame, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_draw = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets the selection's keys and how far it moved, snaps included.
-    pub fn on_move(
-        mut self,
-        handler: impl Fn(&[SharedString], (f32, f32), &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_move = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets a resized shape's key and new frame.
-    pub fn on_resize(
-        mut self,
-        handler: impl Fn(&SharedString, Frame, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_resize = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets the keys of two shapes the connector joined, from first.
-    pub fn on_link(
-        mut self,
-        handler: impl Fn(&SharedString, &SharedString, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_link = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets the selected keys when Delete or Backspace is pressed on the layer.
-    pub fn on_delete(
-        mut self,
-        handler: impl Fn(&[SharedString], &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_delete = Some(Rc::new(handler));
-        self
-    }
-
-    /// Gets a shape's key and the words written on it after a double press.
-    pub fn on_text(
-        mut self,
-        handler: impl Fn(&SharedString, &SharedString, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_text = Some(Rc::new(handler));
-        self
-    }
-}
+#[path = "tools_model.rs"]
+mod model;
+pub use model::ToolLayer;
+use model::Tracing;
 
 impl RenderOnce for ToolLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -319,6 +205,15 @@ impl RenderOnce for ToolLayer {
         let brush = self.brush;
         let (out_hand, out_scene, out_handlers) = (hand.clone(), scene.clone(), handlers.clone());
         let measured = hand.clone();
+        let (touch_hand, touch_scene, touch_handlers, touch_editing, touch_focus) = (
+            hand.clone(),
+            scene.clone(),
+            handlers.clone(),
+            editing.clone(),
+            focus.clone(),
+        );
+        let touch_side = side;
+        let touch_brush = brush;
         div()
             .id(self.id)
             .track_focus(&focus)
@@ -437,8 +332,89 @@ impl RenderOnce for ToolLayer {
                             measured.update(cx, |hand, _| hand.bounds = bounds);
                             window.request_animation_frame();
                         }
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     },
-                    move |bounds, _, window, _| {
+                    move |bounds, hitbox, window, _| {
+                        let (hand, scene, handlers, editing, focus) = (
+                            touch_hand.clone(),
+                            touch_scene.clone(),
+                            touch_handlers.clone(),
+                            touch_editing.clone(),
+                            touch_focus.clone(),
+                        );
+                        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            if event.phase == TouchPhase::Started {
+                                if window.default_prevented()
+                                    || !hitbox.is_hovered_at(event.start_position, window)
+                                {
+                                    return;
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                window.focus(&focus, cx);
+                                let local = event.start_position - bounds.origin;
+                                let at = scene
+                                    .view
+                                    .to_canvas((f32::from(local.x), f32::from(local.y)));
+                                let press = Press {
+                                    tool,
+                                    at,
+                                    view_at: (f32::from(local.x), f32::from(local.y)),
+                                    count: 1,
+                                    shift: false,
+                                    side: touch_side,
+                                    touch: true,
+                                    back: focus.clone(),
+                                };
+                                let gesture = pressed_with(
+                                    &press, &scene, &handlers, &hand, &editing, window, cx,
+                                );
+                                hand.update(cx, |hand, cx| {
+                                    hand.gesture = gesture;
+                                    hand.square = false;
+                                    hand.touch_start = Some(event.start_position);
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            if hand.read(cx).touch_start != Some(event.start_position) {
+                                return;
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if event.phase == TouchPhase::Cancelled {
+                                hand.update(cx, |hand, cx| {
+                                    hand.gesture = Gesture::Idle;
+                                    hand.touch_start = None;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            let local = event.position - bounds.origin;
+                            let at = scene
+                                .view
+                                .to_canvas((f32::from(local.x), f32::from(local.y)));
+                            hand.update(cx, |hand, cx| {
+                                match &mut hand.gesture {
+                                    Gesture::Marquee { to, .. }
+                                    | Gesture::Moving { to, .. }
+                                    | Gesture::Resizing { to, .. }
+                                    | Gesture::Drawing { to, .. }
+                                    | Gesture::Linking { to, .. } => *to = at,
+                                    Gesture::Stroke { points } => points.push(at),
+                                    Gesture::Idle => {}
+                                }
+                                cx.notify();
+                            });
+                            if event.phase == TouchPhase::Ended {
+                                let (gesture, square) = taken(&hand, cx);
+                                hand.update(cx, |hand, _| hand.touch_start = None);
+                                commit(gesture, square, &scene, &handlers, touch_brush, window, cx);
+                            }
+                        });
                         for shape in &preview {
                             paint_shape(shape, &view, bounds.origin, &palette, stroke, window);
                         }

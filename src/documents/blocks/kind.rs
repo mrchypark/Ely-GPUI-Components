@@ -15,6 +15,7 @@ pub enum Align {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Media {
     pub source: SharedString,
+    pub alt: SharedString,
     pub width: f32,
     pub align: Align,
 }
@@ -23,9 +24,15 @@ impl Media {
     pub fn new(source: impl Into<SharedString>) -> Self {
         Self {
             source: source.into(),
+            alt: SharedString::default(),
             width: 1.0,
             align: Align::Center,
         }
+    }
+
+    pub fn alt(mut self, alt: impl Into<SharedString>) -> Self {
+        self.alt = alt.into();
+        self
     }
 }
 
@@ -140,11 +147,11 @@ impl BlockKind {
         }
     }
 
-    /// Whether it can hold `count` fields: a table any whole rows past its header, the rest their own number.
+    /// Whether it can hold `count` fields: a table any positive whole number of rows, the rest their own number.
     pub fn accepts(&self, count: usize) -> bool {
         match self {
             Self::Table { columns, .. } => {
-                *columns > 0 && count >= columns * 2 && count.is_multiple_of(*columns)
+                *columns > 0 && count >= *columns && count.is_multiple_of(*columns)
             }
             kind => count == kind.fields(),
         }
@@ -269,13 +276,14 @@ mod tests {
     }
 
     #[test]
-    fn a_table_holds_whole_rows_past_its_header() {
+    fn a_table_holds_a_positive_number_of_whole_rows() {
         let table = BlockKind::Table {
             columns: 3,
             merged: Vec::new(),
         };
-        assert!(table.accepts(9));
-        assert!(!table.accepts(7) && !table.accepts(3));
+        assert!(table.accepts(3) && table.accepts(9));
+        assert!(!table.accepts(0) && !table.accepts(7));
+        assert!(BlockKind::Columns(1).accepts(1));
         assert!(BlockKind::Toggle(true).accepts(2) && !BlockKind::Paragraph.accepts(2));
     }
 

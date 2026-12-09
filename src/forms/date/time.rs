@@ -73,11 +73,13 @@ impl TimeRules {
 }
 
 /// Hours and minutes as two scrolling columns. A click sets that part.
+#[allow(clippy::too_many_arguments)]
 fn time_columns(
     id: &ElementId,
     time: Time,
     step: u8,
     rules: Option<TimeRules>,
+    disabled: bool,
     on_pick: OnTime,
     window: &mut Window,
     cx: &mut App,
@@ -160,7 +162,7 @@ fn time_columns(
                     (i32::from(candidate.minute()) - i32::from(time.minute())).abs()
                 })
         });
-        let enabled = target.is_none() || target.flatten().is_some();
+        let enabled = !disabled && (target.is_none() || target.flatten().is_some());
         let target = target
             .flatten()
             .unwrap_or_else(|| time.with().hour(hour).build().expect("hours run 0 to 23"));
@@ -181,8 +183,9 @@ fn time_columns(
                 candidate.hour() == time.hour() && candidate.minute() as usize == minute
             })
         });
-        let enabled = rules.is_none()
-            || candidate.is_some_and(|candidate| rules.unwrap().contains(candidate));
+        let enabled = !disabled
+            && (rules.is_none()
+                || candidate.is_some_and(|candidate| rules.unwrap().contains(candidate)));
         let target = candidate.unwrap_or_else(|| {
             time.with()
                 .minute(minute as i8)
@@ -336,7 +339,7 @@ impl TimePicker {
 
 impl RenderOnce for TimePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (id, step, value) = (self.id.clone(), self.step, self.value);
+        let (id, step, value, disabled) = (self.id.clone(), self.step, self.value, self.disabled);
         let rules = TimeRules {
             min: self.bounds.0,
             max: self.bounds.1,
@@ -348,7 +351,7 @@ impl RenderOnce for TimePicker {
             let (id, on_change) = (id.clone(), self.on_change);
             Rc::new(move |time, window, cx| {
                 log::info!("time picker {id:?}: {time}");
-                if let Some(on_change) = &on_change {
+                if !disabled && let Some(on_change) = &on_change {
                     on_change(time, window, cx);
                 }
             })
@@ -360,12 +363,20 @@ impl RenderOnce for TimePicker {
                 shown: value.map(|time| show_time(time).into()),
                 placeholder: self.placeholder,
                 size: self.size,
-                disabled: self.disabled,
+                disabled,
             },
             move |close, anchor, window, cx| {
                 let time = value.unwrap_or(Time::midnight());
-                let columns =
-                    time_columns(&id, time, step, Some(rules), commit.clone(), window, cx);
+                let columns = time_columns(
+                    &id,
+                    time,
+                    step,
+                    Some(rules),
+                    disabled,
+                    commit.clone(),
+                    window,
+                    cx,
+                );
                 let out = close.clone();
                 float(
                     id.clone(),

@@ -53,6 +53,7 @@ pub struct AvailabilityPicker {
     zone: Option<TimeZone>,
     now: Option<Timestamp>,
     selected: Option<Timestamp>,
+    disabled: bool,
     on_pick: Option<OnTime>,
 }
 
@@ -70,6 +71,7 @@ impl AvailabilityPicker {
             zone: None,
             now: None,
             selected: None,
+            disabled: false,
             on_pick: None,
         }
     }
@@ -121,6 +123,12 @@ impl AvailabilityPicker {
         self
     }
 
+    /// Shows the available times without allowing a new one to be picked.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Gets the start of each slot picked.
     pub fn on_pick(mut self, handler: impl Fn(Timestamp, &mut Window, &mut App) + 'static) -> Self {
         self.on_pick = Some(Rc::new(handler));
@@ -130,6 +138,7 @@ impl AvailabilityPicker {
 
 impl RenderOnce for AvailabilityPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("availability picker"));
@@ -171,7 +180,7 @@ impl RenderOnce for AvailabilityPicker {
             open.iter().map(|(day, slots)| {
                 let label = format!("{} · {}", day.strftime("%a %-d"), slots.len());
                 let choice = Choice::new(day.to_string(), label);
-                match slots.is_empty() {
+                match disabled || slots.is_empty() {
                     true => choice.disabled(),
                     false => choice,
                 }
@@ -208,7 +217,11 @@ impl RenderOnce for AvailabilityPicker {
                 (self.id.clone(), format!("slots-{shown}")),
                 slots.iter().map(|minute| {
                     let label = format!("{:02}:{:02}", minute / 60, minute % 60);
-                    Choice::new(minute.to_string(), label)
+                    let choice = Choice::new(minute.to_string(), label);
+                    match disabled {
+                        true => choice.disabled(),
+                        false => choice,
+                    }
                 }),
             )
             .selected(picked)
@@ -220,7 +233,7 @@ impl RenderOnce for AvailabilityPicker {
                     .expect("a slot's value is its minute");
                 let start = moment(shown, minute, &zone);
                 log::info!("availability picker: picked {start}");
-                if let Some(on_pick) = &on_pick {
+                if !disabled && let Some(on_pick) = &on_pick {
                     on_pick(start, window, cx);
                 }
             })

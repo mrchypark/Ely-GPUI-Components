@@ -27,6 +27,7 @@ pub struct CookieBanner {
     message: SharedString,
     kinds: Vec<(SharedString, SharedString)>,
     on_choose: OnChoose,
+    disabled: bool,
 }
 
 impl CookieBanner {
@@ -40,7 +41,14 @@ impl CookieBanner {
             message: message.into(),
             kinds: Vec::new(),
             on_choose: Rc::new(on_choose),
+            disabled: false,
         }
+    }
+
+    /// Keeps the choices visible without allowing cookie preferences to change.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// A kind the viewer may turn on: its name, and what it is for.
@@ -52,6 +60,7 @@ impl CookieBanner {
 
 impl RenderOnce for CookieBanner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let id = self.id;
         assert!(
             !self.kinds.is_empty(),
@@ -67,7 +76,10 @@ impl RenderOnce for CookieBanner {
             log::error!("cookie banner {id:?}: its kinds changed; each starts off again");
             choosing.update(cx, |choosing, _| choosing.on = vec![false; count]);
         }
-        let choose = tab_stop((id.clone(), "choose").into(), true, window, cx);
+        let choose = tab_stop((id.clone(), "choose").into(), !disabled, window, cx);
+        if disabled && choose.is_focused(window) {
+            window.blur(cx);
+        }
         let (open, on) = (choosing.read(cx).open, choosing.read(cx).on.clone());
         let theme = cx.theme();
         let colors = &theme.colors;
@@ -83,7 +95,11 @@ impl RenderOnce for CookieBanner {
                 row(
                     Switch::new((id.clone(), format!("kind-{ix}")), on[ix])
                         .label(name.clone())
+                        .disabled(disabled)
                         .on_change(move |next, _, cx| {
+                            if disabled {
+                                return;
+                            }
                             turned.update(cx, |choosing, cx| {
                                 choosing.on[ix] = next;
                                 cx.notify();
@@ -140,18 +156,35 @@ impl RenderOnce for CookieBanner {
                     .gap_2()
                     .child(
                         Button::new((id.clone(), "accept"), "Accept all")
+                            .debug_selector(|| "cookie-accept".into())
                             .primary()
-                            .on_click(move |_, window, cx| all(every.to_vec(), window, cx)),
+                            .disabled(disabled)
+                            .on_click(move |_, window, cx| {
+                                if !disabled {
+                                    all(every.to_vec(), window, cx);
+                                }
+                            }),
                     )
                     .child(
                         Button::new((id.clone(), "reject"), "Reject all")
-                            .on_click(move |_, window, cx| none(Vec::new(), window, cx)),
+                            .debug_selector(|| "cookie-reject".into())
+                            .disabled(disabled)
+                            .on_click(move |_, window, cx| {
+                                if !disabled {
+                                    none(Vec::new(), window, cx);
+                                }
+                            }),
                     )
                     .child(match open {
                         false => Button::new((id.clone(), "choose"), "Choose")
+                            .debug_selector(|| "cookie-choose".into())
                             .variant(ButtonVariant::Ghost)
                             .focus_handle(&choose)
+                            .disabled(disabled)
                             .on_click(move |_, _, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 log::info!("cookie banner: choosing");
                                 opened.update(cx, |choosing, cx| {
                                     choosing.open = true;
@@ -159,9 +192,14 @@ impl RenderOnce for CookieBanner {
                                 })
                             }),
                         true => Button::new((id, "save"), "Save choices")
+                            .debug_selector(|| "cookie-save".into())
                             .variant(ButtonVariant::Ghost)
                             .focus_handle(&choose)
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
+                                if disabled {
+                                    return;
+                                }
                                 let picked = chosen
                                     .iter()
                                     .zip(&on)

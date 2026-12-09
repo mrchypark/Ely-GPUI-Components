@@ -52,6 +52,7 @@ pub struct YearView {
     zone: Option<TimeZone>,
     on_day: Option<OnDay>,
     on_year: Option<OnYear>,
+    disabled: bool,
 }
 
 impl YearView {
@@ -68,6 +69,7 @@ impl YearView {
             zone: None,
             on_day: None,
             on_year: None,
+            disabled: false,
         }
     }
 
@@ -94,6 +96,12 @@ impl YearView {
         self.on_year = Some(Rc::new(handler));
         self
     }
+
+    /// Shows the year without allowing navigation or opening a day.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 /// One small month: its name, the weekdays, and six weeks with only its own days shown.
@@ -104,6 +112,7 @@ struct Mini<'a> {
     marks: &'a BTreeMap<Date, Hsla>,
     pick: &'a OnDay,
     open: &'a OnDay,
+    disabled: bool,
 }
 
 impl Mini<'_> {
@@ -147,13 +156,17 @@ impl Mini<'_> {
                     false => colors.fg,
                 })
                 .when(today, |day| day.font_weight(FontWeight::SEMIBOLD))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    if event.click_count == 2 {
-                        open(day, window, cx);
-                    } else {
-                        pick(day, window, cx);
-                    }
+                .when(!self.disabled, |day_button| {
+                    day_button.cursor_pointer().on_mouse_down(
+                        MouseButton::Left,
+                        move |event, window, cx| {
+                            if event.click_count == 2 {
+                                open(day, window, cx);
+                            } else {
+                                pick(day, window, cx);
+                            }
+                        },
+                    )
                 })
                 .child(day.day().to_string())
                 .children(self.marks.get(&day).map(|tint| {
@@ -213,16 +226,25 @@ impl RenderOnce for YearView {
         if cursor.read(cx).year() != shown {
             cursor.update(cx, |cursor, _| *cursor = start);
         }
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let focus = tab_stop(
+            (self.id.clone(), "focus").into(),
+            !self.disabled,
+            window,
+            cx,
+        );
         let at = *cursor.read(cx);
         let pick: OnDay = {
-            let (id, year, cursor, on_year) = (
+            let (id, year, cursor, on_year, disabled) = (
                 self.id.clone(),
                 year.clone(),
                 cursor.clone(),
                 self.on_year.clone(),
+                self.disabled,
             );
             Rc::new(move |day, window, cx| {
+                if disabled {
+                    return;
+                }
                 cursor.update(cx, |cursor, cx| {
                     *cursor = day;
                     cx.notify();
@@ -241,8 +263,11 @@ impl RenderOnce for YearView {
             })
         };
         let open: OnDay = {
-            let (id, on_day) = (self.id.clone(), self.on_day.clone());
+            let (id, on_day, disabled) = (self.id.clone(), self.on_day.clone(), self.disabled);
             Rc::new(move |day, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("year view {id:?}: open {day}");
                 if let Some(on_day) = &on_day {
                     on_day(day, window, cx);
@@ -298,6 +323,7 @@ impl RenderOnce for YearView {
             marks: &tints,
             pick: &pick,
             open: &open,
+            disabled: self.disabled,
         };
         let months: Vec<AnyElement> = (1..=12)
             .map(|month| {
@@ -314,6 +340,7 @@ impl RenderOnce for YearView {
                 shown.to_string(),
                 "Previous year",
                 "Next year",
+                self.disabled,
                 step,
                 cx,
             ))

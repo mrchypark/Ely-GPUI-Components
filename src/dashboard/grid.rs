@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ElementId, EmptyView, EntityId, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div,
+    AnyElement, App, AppContext as _, ElementId, EmptyView, EntityId, FocusHandle, HitboxBehavior,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    div,
 };
 
 use super::tiles::{Tile, arranged, stepped};
@@ -105,50 +106,11 @@ fn measure(board: gpui::Entity<Board>) -> impl IntoElement {
     .size_full()
 }
 
-/// The tiles in one column in reading order, each as tall as its rows: a grid too narrow for its columns.
-fn stacked(
-    id: ElementId,
-    mut tiles: Vec<Tile>,
-    mut cards: Vec<(SharedString, AnyElement)>,
-    board: gpui::Entity<Board>,
-    cx: &App,
-) -> AnyElement {
-    let sizes = cx.theme().dashboard();
-    tiles.sort_by_key(|tile| (tile.y, tile.x));
-    let column: Vec<_> = tiles
-        .into_iter()
-        .filter_map(|tile| {
-            let Some(at) = cards.iter().position(|(key, _)| *key == tile.key) else {
-                log::error!(
-                    "dashboard grid {id:?}: no card for tile {}; left out",
-                    tile.key
-                );
-                return None;
-            };
-            let card = cards.remove(at).1;
-            let key = tile.key.clone();
-            Some(
-                div()
-                    .debug_selector(move || format!("stacked-{key}"))
-                    .h((sizes.row + sizes.gap) * tile.h as f32 - sizes.gap)
-                    .child(card),
-            )
-        })
-        .collect();
-    if !cards.is_empty() {
-        let keys: Vec<_> = cards.iter().map(|(key, _)| key).collect();
-        log::error!("dashboard grid: cards with no tile {keys:?}; left out");
-    }
-    div()
-        .id(id)
-        .relative()
-        .flex()
-        .flex_col()
-        .gap(sizes.gap)
-        .child(measure(board))
-        .children(column)
-        .into_any_element()
-}
+// Touch platforms claim only a real grip so card bodies still scroll.
+#[allow(clippy::too_many_arguments)]
+#[path = "grid_touch.rs"]
+mod touch;
+use touch::{stacked, touch_grip};
 
 impl RenderOnce for DashboardGrid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -191,14 +153,25 @@ impl RenderOnce for DashboardGrid {
                     return None;
                 };
                 let card = cards.remove(at).1;
-                let focus = tab_stop(
-                    (id.clone(), format!("tile-{}", tile.key)).into(),
+                let move_focus = tab_stop(
+                    (id.clone(), format!("move-{}", tile.key)).into(),
                     true,
                     window,
                     cx,
                 );
-                let focused = focus.is_focused(window);
+                let resize_focus = tab_stop(
+                    (id.clone(), format!("size-{}", tile.key)).into(),
+                    true,
+                    window,
+                    cx,
+                );
+                let focused = move_focus.is_focused(window) || resize_focus.is_focused(window);
                 let key = tile.key.clone();
+                let tile_label = SharedString::from(format!("Dashboard tile {key}"));
+                let move_label = SharedString::from(format!("Move dashboard tile {key}"));
+                let resize_label = SharedString::from(format!("Resize dashboard tile {key}"));
+                let move_selector = format!("dashboard-move-{key}");
+                let resize_selector = format!("dashboard-resize-{key}");
                 let start = |grip: Grip| {
                     let (board, key, tiles) = (board.clone(), key.clone(), tiles.clone());
                     move |event: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
@@ -213,12 +186,18 @@ impl RenderOnce for DashboardGrid {
                         });
                     }
                 };
-                let (keys, keyed_tiles, keyed_change, own) =
-                    (key.clone(), tiles.clone(), on_change.clone(), focus.clone());
+                let (keys, keyed_tiles, keyed_change, move_own, resize_own) = (
+                    key.clone(),
+                    tiles.clone(),
+                    on_change.clone(),
+                    move_focus.clone(),
+                    resize_focus.clone(),
+                );
                 Some(
                     div()
                         .id((id.clone(), format!("tile-{}", tile.key)))
-                        .track_focus(&focus)
+                        .role(Role::Group)
+                        .aria_label(tile_label)
                         .absolute()
                         .left(Pixels::from(tile.x as f32 * cell.0))
                         .top(Pixels::from(tile.y as f32 * cell.1))
@@ -232,10 +211,12 @@ impl RenderOnce for DashboardGrid {
                             gpui::transparent_black()
                         })
                         .on_key_down(move |event, window, cx| {
-                            if !own.is_focused(window) {
+                            let move_focused = move_own.is_focused(window);
+                            let resize_focused = resize_own.is_focused(window);
+                            if !move_focused && !resize_focused {
                                 return;
                             }
-                            let grow = event.keystroke.modifiers.shift;
+                            let grow = resize_focused || event.keystroke.modifiers.shift;
                             let key = event.keystroke.key.as_str();
                             let (dx, dy): (i64, i64) = match key {
                                 "left" => (-1, 0),
@@ -270,6 +251,10 @@ impl RenderOnce for DashboardGrid {
                         .child(
                             div()
                                 .id((id.clone(), format!("move-{}", tile.key)))
+                                .role(Role::Button)
+                                .aria_label(move_label)
+                                .debug_selector(move || move_selector.clone())
+                                .track_focus(&move_focus)
                                 .absolute()
                                 .top_0()
                                 .left_0()
@@ -277,11 +262,25 @@ impl RenderOnce for DashboardGrid {
                                 .h(grip)
                                 .cursor_grab()
                                 .on_mouse_down(MouseButton::Left, start(Grip::Move))
-                                .on_drag(Pull { owner }, |_, _, _, cx| cx.new(|_| EmptyView)),
+                                .on_drag(Pull { owner }, |_, _, _, cx| cx.new(|_| EmptyView))
+                                .child(touch_grip(
+                                    board.clone(),
+                                    key.clone(),
+                                    Grip::Move,
+                                    move_focus.clone(),
+                                    tiles.clone(),
+                                    columns,
+                                    cell,
+                                    on_change.clone(),
+                                )),
                         )
                         .child(
                             div()
                                 .id((id.clone(), format!("size-{}", tile.key)))
+                                .role(Role::Button)
+                                .aria_label(resize_label)
+                                .debug_selector(move || resize_selector.clone())
+                                .track_focus(&resize_focus)
                                 .absolute()
                                 .bottom_0()
                                 .right_0()
@@ -292,6 +291,16 @@ impl RenderOnce for DashboardGrid {
                                 .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
                                 .on_mouse_down(MouseButton::Left, start(Grip::Size))
                                 .on_drag(Pull { owner }, |_, _, _, cx| cx.new(|_| EmptyView))
+                                .child(touch_grip(
+                                    board.clone(),
+                                    key.clone(),
+                                    Grip::Size,
+                                    resize_focus.clone(),
+                                    tiles.clone(),
+                                    columns,
+                                    cell,
+                                    on_change.clone(),
+                                ))
                                 .child(
                                     Icon::new(IconName::GripHorizontal)
                                         .size(IconSize::Xs)
@@ -383,27 +392,6 @@ impl RenderOnce for DashboardGrid {
     }
 }
 
+#[path = "grid_tests.rs"]
 #[cfg(test)]
-mod tests {
-    use super::{Grip, pulled};
-    use crate::dashboard::Tile;
-
-    #[test]
-    fn a_pull_moves_or_grows_a_tile_by_whole_cells() {
-        let tile = Tile::new("a", (2, 1), (3, 2));
-        assert_eq!(
-            pulled(&tile, Grip::Move, (130.0, -70.0), (100.0, 80.0)),
-            Tile::new("a", (3, 0), (3, 2))
-        );
-        assert_eq!(
-            pulled(&tile, Grip::Move, (-900.0, 0.0), (100.0, 80.0)),
-            Tile::new("a", (0, 1), (3, 2)),
-            "not past the left edge"
-        );
-        assert_eq!(
-            pulled(&tile, Grip::Size, (-400.0, 90.0), (100.0, 80.0)),
-            Tile::new("a", (2, 1), (1, 3)),
-            "at least a cell"
-        );
-    }
-}
+mod tests;

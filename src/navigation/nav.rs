@@ -121,6 +121,8 @@ impl RenderOnce for NavItem {
                 .tooltip(Tooltip::text(label));
         }
         item.px_2()
+            .w_full()
+            .min_w_0()
             .child(
                 div()
                     .flex_1()

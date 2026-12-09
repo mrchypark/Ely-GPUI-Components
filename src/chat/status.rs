@@ -24,6 +24,7 @@ pub struct ErrorMessage {
     title: SharedString,
     detail: Option<SharedString>,
     on_retry: Option<Run>,
+    disabled: bool,
 }
 
 impl ErrorMessage {
@@ -33,6 +34,7 @@ impl ErrorMessage {
             title: title.into(),
             detail: None,
             on_retry: None,
+            disabled: false,
         }
     }
 
@@ -43,6 +45,11 @@ impl ErrorMessage {
 
     pub fn on_retry(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_retry = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -59,6 +66,7 @@ impl RenderOnce for ErrorMessage {
                 Button::new((self.id.clone(), "retry"), "Try again")
                     .size(ControlSize::Sm)
                     .icon(IconName::RefreshCw)
+                    .disabled(self.disabled)
                     .on_click(move |_, window, cx| {
                         log::info!("error message: retry");
                         retry(window, cx)

@@ -10,6 +10,7 @@ use super::{
     button::{Slot, label_size},
 };
 use crate::{
+    forms::A11yDisabled,
     i18n,
     primitives::{FocusRing, Icon, IconName, Tooltip},
     theme::{ActiveTheme, ControlSize, Radius},
@@ -35,17 +36,18 @@ impl ButtonGroup {
 impl RenderOnce for ButtonGroup {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let count = self.buttons.len();
-        assert!(count >= 2, "a button group joins two buttons or more");
         div().flex().children(
             self.buttons
                 .into_iter()
                 .enumerate()
                 .map(|(ix, mut button)| {
-                    button.slot = Some(match ix {
-                        0 => Slot::First,
-                        ix if ix + 1 == count => Slot::Last,
-                        _ => Slot::Middle,
-                    });
+                    if count > 1 {
+                        button.slot = Some(match ix {
+                            0 => Slot::First,
+                            ix if ix + 1 == count => Slot::Last,
+                            _ => Slot::Middle,
+                        });
+                    }
                     button
                 }),
         )
@@ -56,6 +58,7 @@ impl RenderOnce for ButtonGroup {
 #[derive(Clone)]
 pub struct ToggleItem {
     value: SharedString,
+    disabled: bool,
     label: Option<SharedString>,
     icon: Option<IconName>,
     tooltip: Option<SharedString>,
@@ -65,6 +68,7 @@ impl ToggleItem {
     pub fn new(value: impl Into<SharedString>) -> Self {
         Self {
             value: value.into(),
+            disabled: false,
             label: None,
             icon: None,
             tooltip: None,
@@ -85,6 +89,11 @@ impl ToggleItem {
         self.tooltip = Some(text.into());
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -97,7 +106,7 @@ fn toggle_face(
     press: Option<OnPress>,
     rem_size: gpui::Pixels,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> gpui::AnyElement {
     assert!(
         item.label.is_some() || item.icon.is_some(),
         "toggle {} needs a label or an icon",
@@ -113,7 +122,8 @@ fn toggle_face(
         .clone()
         .or_else(|| item.tooltip.clone())
         .unwrap_or_else(|| item.value.clone());
-    div()
+    let disabled = press.is_none();
+    let body = div()
         .id(id)
         .role(Role::Button)
         .aria_label(name)
@@ -159,7 +169,12 @@ fn toggle_face(
         .when_some(item.label.clone(), |face, label| face.child(label))
         .when_some(item.tooltip.clone(), |face, text| {
             face.tooltip(Tooltip::text(text))
-        })
+        });
+    if disabled {
+        A11yDisabled::new(body).into_any_element()
+    } else {
+        body.into_any_element()
+    }
 }
 
 type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -213,7 +228,7 @@ impl RenderOnce for ToggleButton {
                 toggle(!on, window, cx);
             }
         });
-        let press = (!self.disabled).then_some(press);
+        let press = (!(self.disabled || self.item.disabled)).then_some(press);
         toggle_face(
             self.id,
             &self.item,
@@ -235,6 +250,7 @@ pub struct ToggleGroup {
     items: Vec<ToggleItem>,
     selected: Vec<SharedString>,
     multiple: bool,
+    disabled: bool,
     size: ControlSize,
     on_change: Option<OnChange>,
 }
@@ -246,6 +262,7 @@ impl ToggleGroup {
             items: Vec::new(),
             selected: Vec::new(),
             multiple: false,
+            disabled: false,
             size: ControlSize::default(),
             on_change: None,
         }
@@ -263,6 +280,11 @@ impl ToggleGroup {
 
     pub fn multiple(mut self) -> Self {
         self.multiple = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -313,7 +335,7 @@ impl RenderOnce for ToggleGroup {
                     item,
                     on,
                     self.size,
-                    Some(press),
+                    (!(self.disabled || item.disabled)).then_some(press),
                     window.rem_size(),
                     cx,
                 )

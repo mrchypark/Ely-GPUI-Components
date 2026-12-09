@@ -1,14 +1,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    Styled, Window, div, prelude::*,
 };
 
 use crate::{
+    forms::A11yDisabled,
     motion::Spinner,
-    primitives::{Icon, IconName},
+    primitives::{Icon, IconName, Tooltip},
     shell::StatusBarItem,
-    theme::{ActiveTheme, IconSize, TextSize},
+    theme::{ActiveTheme, IconSize, Radius, TextSize},
+    typography::Ellipsis,
 };
 
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -44,6 +47,7 @@ pub struct CursorPosition {
     line: usize,
     column: usize,
     selected: usize,
+    disabled: bool,
     press: Option<OnPress>,
 }
 
@@ -56,8 +60,14 @@ impl CursorPosition {
             line,
             column,
             selected: 0,
+            disabled: false,
             press: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn selected(mut self, characters: usize) -> Self {
@@ -69,12 +79,35 @@ impl CursorPosition {
 pressable!(CursorPosition);
 
 impl RenderOnce for CursorPosition {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut label = format!("Ln {}, Col {}", self.line, self.column);
         if self.selected > 0 {
             label.push_str(&format!(" ({} selected)", self.selected));
         }
-        item(self.id, label, "Go to line", self.press)
+        if !self.disabled {
+            return item(self.id, label, "Go to line", self.press).into_any_element();
+        }
+
+        let theme = cx.theme();
+        A11yDisabled::new(
+            div()
+                .id(self.id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .flex()
+                .flex_shrink_1()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .h_full()
+                .px_1p5()
+                .rounded(theme.radius(Radius::Sm))
+                .opacity(0.45)
+                .cursor_not_allowed()
+                .tooltip(Tooltip::text("Go to line"))
+                .child(div().min_w_0().child(Ellipsis::new(label))),
+        )
+        .into_any_element()
     }
 }
 

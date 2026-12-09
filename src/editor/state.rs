@@ -62,6 +62,7 @@ pub(crate) struct Options {
     pub minimap: bool,
     pub sticky: bool,
     pub read_only: bool,
+    pub disabled: bool,
     pub tab: usize,
 }
 
@@ -186,6 +187,7 @@ impl CodeEditor {
                 minimap: false,
                 sticky: false,
                 read_only: false,
+                disabled: false,
                 tab: 4,
             },
             marks: Marks::default(),
@@ -255,6 +257,28 @@ impl CodeEditor {
     pub fn read_only(mut self) -> Self {
         self.options.read_only = true;
         self
+    }
+
+    /// Keeps code readable without focus, input, or read-only unlock actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.options.disabled = disabled;
+        self.focus = self.focus.clone().tab_stop(!disabled);
+        self
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.options.disabled
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.options.disabled != disabled {
+            self.options.disabled = disabled;
+            self.focus = self.focus.clone().tab_stop(!disabled);
+            cx.notify();
+        }
+        if disabled && self.focus.is_focused(window) {
+            window.blur(cx);
+        }
     }
 
     /// Spaces a Tab inserts and an indent guide spans.
@@ -471,6 +495,6 @@ impl CodeEditor {
     }
 
     pub(crate) fn editable(&self) -> bool {
-        !self.options.read_only
+        !self.options.read_only && !self.options.disabled
     }
 }

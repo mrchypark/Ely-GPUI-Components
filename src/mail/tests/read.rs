@@ -1,5 +1,6 @@
 use gpui::{Entity, IntoElement, Modifiers, ParentElement, Styled, TestAppContext, div, px};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use serde_json::Value;
 
 use super::{Mailing, heard, mailing, note, press, settle, tab_to};
 use crate::{
@@ -62,6 +63,51 @@ fn reply_all_waits_for_more_than_one(cx: &mut TestAppContext) {
     assert_eq!(heard(&host, cx), ["forward m1"]);
 }
 
+#[gpui::test]
+fn disabled_reader_keeps_actions_and_download_visible_but_inert(cx: &mut TestAppContext) {
+    let (host, cx) = mailing(
+        |owner| {
+            let (reply, download) = (owner.clone(), owner);
+            MailReader::new("reader", "Friday's review", review(vec![ben()]))
+                .disabled(true)
+                .on_reply(move |key, _, cx| note(&reply, format!("reply {key}"), cx))
+                .on_download(move |key, file, _, cx| {
+                    note(&download, format!("download {key} {file}"), cx)
+                })
+                .into_any_element()
+        },
+        cx,
+    );
+    tab_to(1, cx);
+    press("space", cx);
+    let tree: Value = serde_json::from_str(
+        &cx.update(|window, _| window.debug_a11y_tree_json().expect("mail reader AX tree")),
+    )
+    .expect("valid mail reader AX JSON");
+    let controls: Vec<_> = tree["nodes"]
+        .as_object()
+        .expect("accessibility nodes")
+        .values()
+        .filter(|node| matches!(node["aria"]["label"].as_str(), Some("Reply" | "Download")))
+        .collect();
+    assert_eq!(controls.len(), 2, "Reply and Download remain exposed");
+    assert!(controls.iter().all(|node| {
+        node["aria"]["description"] == "Unavailable"
+            && !node["aria"]["on_action"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|action| action == "Click" || action == "Focus")
+    }));
+    assert!(!controls.is_empty());
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert!(
+        heard(&host, cx).is_empty(),
+        "disabled reader actions stay inert"
+    );
+}
+
 fn thread(_: Entity<Mailing>) -> gpui::AnyElement {
     let message = |key: &'static str| {
         Message::new(key, ana(), Timestamp::UNIX_EPOCH)
@@ -94,6 +140,34 @@ fn the_newest_stands_open_and_space_opens_a_fold(cx: &mut TestAppContext) {
         cx.debug_bounds("letter m2").is_none(),
         "the middle stays folded"
     );
+}
+
+#[gpui::test]
+fn disabled_thread_does_not_open_a_fold_or_take_focus(cx: &mut TestAppContext) {
+    let (_, cx) = mailing(
+        |_| {
+            let message =
+                |key: &'static str| Message::new(key, ana(), Timestamp::UNIX_EPOCH).to([ben()]);
+            MailThreadView::new("thread", "Friday's review")
+                .disabled(true)
+                .message(message("m1"), div().child("First"))
+                .message(message("m2"), div().child("Newest"))
+                .into_any_element()
+        },
+        cx,
+    );
+    let fold = cx
+        .debug_bounds("fold m1")
+        .expect("disabled fold remains visible");
+    cx.simulate_click(fold.center(), Modifiers::none());
+    settle(cx);
+    tab_to(1, cx);
+    press("space", cx);
+    assert!(
+        cx.debug_bounds("letter m1").is_none(),
+        "disabled fold does not open"
+    );
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
 }
 
 #[test]

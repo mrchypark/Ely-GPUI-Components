@@ -39,6 +39,7 @@ pub struct SignupForm {
     id: ElementId,
     terms: Option<SharedString>,
     error: Option<SharedString>,
+    disabled: bool,
     busy: bool,
     on_submit: OnSignup,
     on_sign_in: Option<Run>,
@@ -53,6 +54,7 @@ impl SignupForm {
             id: id.into(),
             terms: None,
             error: None,
+            disabled: false,
             busy: false,
             on_submit: Rc::new(on_submit),
             on_sign_in: None,
@@ -68,6 +70,12 @@ impl SignupForm {
     /// Why the last try failed, shown above Create account.
     pub fn error(mut self, error: impl Into<SharedString>) -> Self {
         self.error = Some(error.into());
+        self
+    }
+
+    /// Shows the form without allowing edits, actions, or focus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -90,6 +98,12 @@ impl RenderOnce for SignupForm {
         let name = field(&id, "name", "Your name", false, window, cx);
         let email = field(&id, "email", "name@example.com", false, window, cx);
         let password = field(&id, "password", "A new password", true, window, cx);
+        let disabled = self.disabled;
+        for field in [&name, &email, &password] {
+            if field.read(cx).is_disabled() != disabled {
+                field.update(cx, |field, cx| field.set_disabled(disabled, cx));
+            }
+        }
         let accepted = window.use_keyed_state((id.clone(), "terms"), cx, |_, _| false);
         let signup = Signup {
             name: name.read(cx).text().trim().to_string().into(),
@@ -102,6 +116,7 @@ impl RenderOnce for SignupForm {
             && is_email(&signup.email)
             && rules.iter().all(|(_, kept)| *kept)
             && (self.terms.is_none() || agreed)
+            && !disabled
             && !self.busy;
         let on_submit = self.on_submit;
         let submit: Run = Rc::new(move |window, cx| {
@@ -123,15 +138,23 @@ impl RenderOnce for SignupForm {
                 .text_size(theme.text_size(TextSize::Sm))
                 .text_color(color)
                 .child(
-                    Icon::new(if kept {
-                        IconName::CircleCheck
-                    } else {
-                        IconName::Circle
-                    })
-                    .size(IconSize::Sm)
-                    .color(color),
+                    div().flex_none().child(
+                        Icon::new(if kept {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::Circle
+                        })
+                        .size(IconSize::Sm)
+                        .color(color),
+                    ),
                 )
-                .child(rule)
+                .child(
+                    div()
+                        .debug_selector(|| format!("signup-rule-{rule}"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(rule),
+                )
         };
         let rules = div().flex().flex_col().gap_1().children(rules.map(rule));
         div()
@@ -156,6 +179,7 @@ impl RenderOnce for SignupForm {
             .children(self.terms.map(|terms| {
                 Checkbox::new((id.clone(), "terms"), agreed)
                     .label(terms)
+                    .disabled(disabled)
                     .on_change(move |on, _, cx| {
                         accepted.update(cx, |accepted, cx| {
                             *accepted = on;
@@ -172,7 +196,7 @@ impl RenderOnce for SignupForm {
                     .variant(ButtonVariant::Primary)
                     .full_width()
                     .loading(self.busy)
-                    .disabled(!ready)
+                    .disabled(disabled || !ready)
                     .on_click(move |_, window, cx| submit(window, cx)),
             )
             .children(self.on_sign_in.map(|run| {
@@ -181,8 +205,10 @@ impl RenderOnce for SignupForm {
                     "Have an account?",
                     "Sign in",
                     run,
+                    disabled,
                     cx,
                 )
+                .into_any_element()
             }))
     }
 }

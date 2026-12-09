@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 
 use super::event::{Event, When};
 use crate::{
-    forms::Run,
+    forms::{A11yDisabled, Run},
     primitives::{FocusRing, tab_stop},
     theme::{ActiveTheme, Radius, TextSize},
     typography::{Ellipsis, format},
@@ -29,6 +29,7 @@ pub struct EventChip {
     zone: Option<TimeZone>,
     before: bool,
     after: bool,
+    disabled: bool,
     on_click: Option<Run>,
 }
 
@@ -40,6 +41,7 @@ impl EventChip {
             zone: None,
             before: false,
             after: false,
+            disabled: false,
             on_click: None,
         }
     }
@@ -57,6 +59,12 @@ impl EventChip {
         self
     }
 
+    /// Shows the event without allowing it to be opened.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -68,9 +76,10 @@ impl RenderOnce for EventChip {
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("event chip"));
+        let interactive = self.on_click.is_some();
         let focus = tab_stop(
             (self.id.clone(), "focus").into(),
-            self.on_click.is_some(),
+            interactive && !self.disabled,
             window,
             cx,
         );
@@ -86,7 +95,7 @@ impl RenderOnce for EventChip {
             _ => None,
         };
         let key = self.event.key.clone();
-        div()
+        let chip = div()
             .id(self.id.clone())
             .debug_selector(move || format!("event-chip {key}"))
             .track_focus(&focus)
@@ -108,18 +117,21 @@ impl RenderOnce for EventChip {
                 Some(_) => chip.hover(|style| style.bg(colors.hover)),
                 None => chip.bg(tint.alpha(0.18)).font_weight(FontWeight::MEDIUM),
             })
-            .when_some(self.on_click, |chip, on_click| {
-                let key = self.event.key.clone();
-                chip.cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(move |_, window, cx| {
-                        log::info!("event chip: {key}");
-                        on_click(window, cx)
-                    })
-            })
+            .when_some(
+                (!self.disabled).then_some(self.on_click).flatten(),
+                |chip, on_click| {
+                    let key = self.event.key.clone();
+                    chip.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, window, cx| {
+                            log::info!("event chip: {key}");
+                            on_click(window, cx)
+                        })
+                },
+            )
             .when(hour.is_some(), |chip| {
                 chip.child(
                     div()
@@ -140,6 +152,11 @@ impl RenderOnce for EventChip {
                     .flex_1()
                     .min_w_0()
                     .child(Ellipsis::new(self.event.title.clone())),
-            )
+            );
+        if self.disabled && interactive {
+            A11yDisabled::new(chip).into_any_element()
+        } else {
+            chip.into_any_element()
+        }
     }
 }

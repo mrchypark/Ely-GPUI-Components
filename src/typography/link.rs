@@ -5,6 +5,8 @@ use gpui::{
 };
 
 use crate::{
+    forms::A11yDisabled,
+    i18n,
     primitives::{FocusRing, Icon, IconName},
     theme::{ActiveTheme, IconSize, Radius},
 };
@@ -15,9 +17,11 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 #[derive(IntoElement)]
 pub struct Link {
     id: ElementId,
+    debug_selector: Option<String>,
     label: SharedString,
     on_click: ClickHandler,
     external: bool,
+    disabled: bool,
 }
 
 impl Link {
@@ -28,20 +32,44 @@ impl Link {
     ) -> Self {
         Self {
             id: id.into(),
+            debug_selector: None,
             label: label.into(),
             on_click: Box::new(on_click),
             external: false,
+            disabled: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn debug_selector(mut self, selector: impl FnOnce() -> String) -> Self {
+        self.debug_selector = Some(selector());
+        self
     }
 }
 
 impl RenderOnce for Link {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let color = theme.colors.link;
-        div()
+        let color = if self.disabled {
+            theme.colors.fg_disabled
+        } else {
+            theme.colors.link
+        };
+        let disabled = self.disabled;
+        let body = div()
             .id(self.id)
+            .when_some(self.debug_selector, |link, selector| {
+                link.debug_selector(|| selector)
+            })
+            .role(gpui::Role::Link)
+            .aria_label(self.label.clone())
             .flex()
+            .min_w_0()
+            .max_w_full()
             .items_center()
             .gap_0p5()
             .px_0p5()
@@ -49,20 +77,31 @@ impl RenderOnce for Link {
             .border_1()
             .border_color(transparent_black())
             .text_color(color)
-            .cursor_pointer()
-            .tab_index(0)
-            .focus_ring(cx)
-            .hover(|style| style.underline())
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(self.on_click)
-            .child(self.label)
+            .when(!disabled, |link| {
+                link.cursor_pointer()
+                    .tab_index(0)
+                    .focus_ring(cx)
+                    .hover(|style| style.underline())
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(self.on_click)
+            })
+            .when(disabled, |link| {
+                link.cursor_not_allowed()
+                    .aria_description(i18n::text(cx, "state.unavailable", &[]))
+            })
+            .child(div().flex_shrink_1().min_w_0().child(self.label))
             .when(self.external, |link| {
                 link.child(
                     Icon::new(IconName::ArrowUpRight)
                         .size(IconSize::Xs)
                         .color(color),
                 )
-            })
+            });
+        if disabled {
+            A11yDisabled::new(body).into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 }
 
@@ -81,6 +120,11 @@ impl ExternalLink {
         link.external = true;
         Self(link)
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.0 = self.0.disabled(disabled);
+        self
+    }
 }
 
 impl RenderOnce for ExternalLink {
@@ -94,14 +138,44 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use gpui::{
-        Context, IntoElement, KeyUpEvent, Keystroke, ParentElement, Render, TestAppContext, Window,
-        div,
+        Context, IntoElement, KeyUpEvent, Keystroke, ParentElement, Render, Styled, TestAppContext,
+        Window, div, px, rems,
     };
 
     use super::{ExternalLink, Link};
     use crate::theme::Theme;
 
     struct Links(Rc<Cell<u32>>);
+
+    struct NarrowLink;
+
+    impl Render for NarrowLink {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(342.)).text_size(rems(1.)).child(
+                Link::new("wrapped", "Forgot password?", |_, _, _| {})
+                    .debug_selector(|| "wrapped-link".into()),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn large_link_labels_wrap_within_the_available_width(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (_, vcx) = cx.add_window_view(|window, _| {
+            window.set_rem_size(px(16. * 53. / 17.));
+            NarrowLink
+        });
+        vcx.run_until_parked();
+        let link = vcx.debug_bounds("wrapped-link").expect("visible link");
+        assert!(
+            link.right() <= px(342.),
+            "link stays in its content column: {link:?}"
+        );
+        assert!(
+            link.size.height > px(80.),
+            "large label wraps to two lines: {link:?}"
+        );
+    }
 
     impl Render for Links {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

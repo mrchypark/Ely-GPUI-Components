@@ -1,6 +1,7 @@
 use gpui::{
-    Context, FocusHandle, IntoElement, KeyBinding, KeyUpEvent, Keystroke, Modifiers, ParentElement,
-    Render, Styled, TestAppContext, VisualTestContext, Window, div, point, px,
+    Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyUpEvent, Keystroke,
+    Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div,
+    point, px,
 };
 
 use super::{Button, SegmentedControl, ToggleButton, ToggleItem};
@@ -8,6 +9,51 @@ use crate::{
     primitives::{FocusNext, FocusScope},
     theme::Theme,
 };
+
+struct ProviderButton;
+
+impl Render for ProviderButton {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(327.)).child(
+            Button::new("provider", "Continue with GitHub")
+                .full_width()
+                .debug_selector(|| "provider-button".into()),
+        )
+    }
+}
+
+#[gpui::test]
+fn maximum_text_keeps_the_provider_name_visible_in_a_full_width_button(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_tests);
+    cx.update(|cx| Theme::update(cx, |theme| theme.touch_mode = true));
+    for size in [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.] {
+        let (_, vcx) = cx.add_window_view(|window, _| {
+            window.set_rem_size(px(16. * size / 17.));
+            ProviderButton
+        });
+        vcx.run_until_parked();
+        let button = vcx.debug_bounds("provider-button").unwrap();
+        let label = vcx.debug_bounds("full-width-button-label").unwrap();
+        assert!(button.right() <= px(327.));
+        assert!(
+            button.size.height >= px(48.),
+            "touch target stays usable at {size}: {button:?}"
+        );
+        assert!(
+            label.left() >= button.left()
+                && label.right() <= button.right()
+                && label.top() >= button.top()
+                && label.bottom() <= button.bottom(),
+            "complete provider label stays within button at {size}: {label:?}, {button:?}"
+        );
+        if size == 53. {
+            assert!(
+                button.size.height > px(120.),
+                "the full provider label needs two lines: {button:?}"
+            );
+        }
+    }
+}
 
 /// One button that counts its presses.
 struct Bench {
@@ -125,5 +171,47 @@ fn a_choice_missing_from_its_segments_marks_none(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("segment-thumb").is_none(),
         "no thumb marks a choice"
+    );
+}
+
+struct NarrowSegments;
+
+impl Render for NarrowSegments {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "narrow-segments".into())
+            .w(px(240.0))
+            .child(
+                SegmentedControl::new("views", "comfortable")
+                    .segment("compact", "Compact", None)
+                    .segment("standard", "Standard", None)
+                    .segment("comfortable", "Comfortable", None),
+            )
+    }
+}
+
+#[gpui::test]
+fn narrow_segments_stack_inside_their_parent_at_maximum_font(cx: &mut TestAppContext) {
+    cx.update(Theme::init);
+    let (_, cx) = cx.add_window_view(|_, _| NarrowSegments);
+    cx.update(|window, _| {
+        window.set_rem_size(px(16.0 * 53.0 / 17.0));
+        window.refresh();
+    });
+    cx.simulate_resize(gpui::size(px(240.0), px(600.0)));
+    cx.run_until_parked();
+    let parent = cx.debug_bounds("narrow-segments").expect("parent");
+    let first = cx.debug_bounds("segment compact").expect("first segment");
+    let second = cx.debug_bounds("segment standard").expect("second segment");
+    assert!(
+        first.left() >= parent.left()
+            && first.right() <= parent.right()
+            && second.left() >= parent.left()
+            && second.right() <= parent.right(),
+        "the segments stay inside their parent: parent={parent:?}, first={first:?}, second={second:?}"
+    );
+    assert!(
+        second.top() >= first.bottom(),
+        "narrow segments stack instead of collapsing: first={first:?}, second={second:?}"
     );
 }

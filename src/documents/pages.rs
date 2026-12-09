@@ -24,6 +24,7 @@ pub struct PageCover {
     source: SharedString,
     choices: Vec<SharedString>,
     on_change: Option<OnCover>,
+    disabled: bool,
 }
 
 impl PageCover {
@@ -41,6 +42,7 @@ impl PageCover {
             source: source.into(),
             choices: Vec::new(),
             on_change: None,
+            disabled: false,
         }
     }
 
@@ -52,6 +54,11 @@ impl PageCover {
     ) -> Self {
         self.choices = choices.into_iter().map(Into::into).collect();
         self.on_change = Some(Rc::new(on_change));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -72,7 +79,12 @@ impl RenderOnce for PageCover {
                     .gap_1()
                     .opacity(if theme.touch_mode { 1.0 } else { 0.0 })
                     .group_hover(group.clone(), |tools| tools.opacity(1.0))
-                    .child(
+                    .child(if self.disabled {
+                        Button::new((self.id.clone(), "change"), "Change cover")
+                            .variant(ButtonVariant::Secondary)
+                            .disabled(true)
+                            .into_any_element()
+                    } else {
                         Popover::new((self.id.clone(), "change"), "Change cover", move |_, cx| {
                             let theme = cx.theme();
                             div().grid().grid_cols(3).gap_2().children(
@@ -103,12 +115,14 @@ impl RenderOnce for PageCover {
                             overlay.usable_bounds(bounds)
                         })
                         .icon(IconName::Image)
-                        .variant(ButtonVariant::Secondary),
-                    )
+                        .variant(ButtonVariant::Secondary)
+                        .into_any_element()
+                    })
                     .child(
                         Button::new((self.id.clone(), "remove"), "Remove")
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Sm)
+                            .disabled(self.disabled)
                             .on_click(move |_, window, cx| {
                                 log::info!("page cover: removed");
                                 remove(None, window, cx)

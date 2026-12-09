@@ -167,6 +167,25 @@ fn the_first_time_offered_puts_the_message_off(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn disabled_snooze_trigger_stays_visible_and_inert(cx: &mut TestAppContext) {
+    let (host, cx) = mailing(
+        |owner| {
+            SnoozePicker::new("snooze")
+                .disabled(true)
+                .zone(TimeZone::UTC)
+                .on_snooze(move |at, _, cx| note(&owner, format!("until {at}"), cx))
+                .into_any_element()
+        },
+        cx,
+    );
+    tab_to(1, cx);
+    press("enter", cx);
+    assert!(cx.debug_bounds("time-dialog").is_none());
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert!(heard(&host, cx).is_empty());
+}
+
+#[gpui::test]
 fn the_last_row_asks_for_a_time_of_ones_own(cx: &mut TestAppContext) {
     let (host, cx) = mailing(snoozing, cx);
     tab_to(1, cx);

@@ -67,6 +67,7 @@ pub struct Playlist {
     current: Option<SharedString>,
     playing: bool,
     on_play: Option<OnValue>,
+    disabled: bool,
 }
 
 impl Playlist {
@@ -85,6 +86,7 @@ impl Playlist {
             current: None,
             playing: false,
             on_play: None,
+            disabled: false,
         }
     }
 
@@ -110,6 +112,12 @@ impl Playlist {
         self.on_play = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the track list visible while rejecting focus, keys, and play requests.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Playlist {
@@ -117,7 +125,9 @@ impl RenderOnce for Playlist {
         let theme = cx.theme();
         let (muted, lead) = (theme.colors.fg_muted, theme.icon_size(IconSize::Lg));
         let small = theme.text_size(TextSize::Sm);
-        let mut list = SelectableList::new(self.id.clone()).touch_activate();
+        let mut list = SelectableList::new(self.id.clone())
+            .touch_activate()
+            .disabled(self.disabled);
         for (ix, track) in self.tracks.into_iter().enumerate() {
             let now = self.current.as_ref() == Some(&track.key);
             let mark = if now {

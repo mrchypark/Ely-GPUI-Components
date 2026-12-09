@@ -5,6 +5,7 @@ use gpui::{
 
 use super::button::{ButtonVariant, ClickHandler, label_size, tone};
 use crate::{
+    forms::{AccessibleElement, Semantics},
     i18n,
     primitives::{FocusRing, Icon, IconName, Tooltip},
     theme::{ActiveTheme, ControlSize, Radius},
@@ -84,7 +85,7 @@ impl RenderOnce for IconButton {
             .clone()
             .unwrap_or_else(|| self.icon.name().into());
 
-        div()
+        let body = div()
             .id(self.id)
             .when_some(self.debug_selector, |el, selector| {
                 el.debug_selector(|| selector)
@@ -117,6 +118,13 @@ impl RenderOnce for IconButton {
                     .focus_ring(cx)
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .when_some(self.on_click, |el, handler| el.on_click(handler))
-            })
+            });
+        AccessibleElement {
+            body,
+            semantics: Semantics {
+                disabled: self.disabled,
+                ..Default::default()
+            },
+        }
     }
 }

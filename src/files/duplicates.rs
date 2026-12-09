@@ -47,6 +47,7 @@ pub struct DuplicateFinder {
     marked: Vec<SharedString>,
     on_mark: Option<OnMark>,
     on_remove: Option<OnRemove>,
+    disabled: bool,
 }
 
 impl DuplicateFinder {
@@ -65,6 +66,7 @@ impl DuplicateFinder {
             marked: Vec::new(),
             on_mark: None,
             on_remove: None,
+            disabled: false,
         }
     }
 
@@ -108,6 +110,11 @@ impl DuplicateFinder {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for DuplicateFinder {
@@ -120,7 +127,7 @@ impl RenderOnce for DuplicateFinder {
         let remove = Button::new((self.id.clone(), "remove"), "Remove marked")
             .variant(ButtonVariant::Danger)
             .size(ControlSize::Sm)
-            .disabled(marked.is_empty() || self.on_remove.is_none());
+            .disabled(self.disabled || marked.is_empty() || self.on_remove.is_none());
         let remove = match self.on_remove {
             Some(on_remove) => {
                 let (id, marked) = (self.id.clone(), marked.clone());
@@ -170,8 +177,8 @@ impl RenderOnce for DuplicateFinder {
                 let on = marked.contains(path);
                 let check = Checkbox::new((self.id.clone(), format!("copy-{g}-{c}")), on)
                     .label(path.clone())
-                    .disabled(self.on_mark.is_none() || (!on && left == 1));
-                match self.on_mark.clone() {
+                    .disabled(self.disabled || self.on_mark.is_none() || (!on && left == 1));
+                match self.on_mark.clone().filter(|_| !self.disabled) {
                     Some(on_mark) => {
                         let (id, path) = (self.id.clone(), path.clone());
                         check.on_change(move |to, window, cx| {

@@ -32,6 +32,11 @@ impl ScrubInput {
         self
     }
 
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.field = self.field.disabled(disabled);
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
         self.field = self.field.on_change(handler);
         self

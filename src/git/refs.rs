@@ -52,6 +52,7 @@ pub struct BranchSelector {
     on_pick: Option<OnName>,
     on_create: Option<OnName>,
     on_close: Run,
+    disabled: bool,
 }
 
 impl BranchSelector {
@@ -73,6 +74,7 @@ impl BranchSelector {
             on_pick: None,
             on_create: None,
             on_close: Rc::new(on_close),
+            disabled: false,
         }
     }
 
@@ -89,6 +91,11 @@ impl BranchSelector {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_create = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -199,6 +206,9 @@ impl RenderOnce for BranchSelector {
             input,
             groups,
             start: 0,
+            selected: None,
+            disabled: Vec::new(),
+            enabled: !self.disabled,
             empty: i18n::text(cx, "palette.branch.empty", &[]),
             on_pick: Some(on_pick),
             on_close: self.on_close,
@@ -321,6 +331,7 @@ pub struct BranchList {
     on_delete: Option<OnName>,
     selected: Option<SharedString>,
     on_pick: Option<OnName>,
+    disabled: bool,
 }
 
 impl BranchList {
@@ -332,6 +343,7 @@ impl BranchList {
             on_delete: None,
             selected: None,
             on_pick: None,
+            disabled: false,
         }
     }
 
@@ -365,6 +377,11 @@ impl BranchList {
         self.on_delete = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for BranchList {
@@ -383,6 +400,9 @@ impl RenderOnce for BranchList {
                     .child(branch.name.clone())
                     .into_any_element();
                 let bind = |handler: &Option<OnName>| {
+                    if self.disabled {
+                        return None;
+                    }
                     handler.clone().map(|handler| {
                         let name = branch.name.clone();
                         Rc::new(move |window: &mut Window, cx: &mut App| handler(&name, window, cx))

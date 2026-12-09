@@ -349,6 +349,18 @@ mod tests {
     }
 
     #[test]
+    fn datetime_honors_the_go_date_time_patterns() {
+        let at = "2026-09-24T18:41:00Z".parse::<Timestamp>().unwrap();
+        let zone = TimeZone::UTC;
+        assert_eq!(
+            datetime(at, &zone, "%b %-d, %Y · %H:%M").unwrap(),
+            "Sep 24, 2026 · 18:41"
+        );
+        assert_eq!(datetime(at, &zone, "%Y-%m-%d").unwrap(), "2026-09-24");
+        assert_eq!(datetime(at, &zone, "%A %H:%M").unwrap(), "Thursday 18:41");
+    }
+
+    #[test]
     fn percent_signs_gains_only_when_asked() {
         assert_eq!(percent(0.1234, 2, false), "12.34%");
         assert_eq!(percent(0.05, 1, true), "+5.0%");

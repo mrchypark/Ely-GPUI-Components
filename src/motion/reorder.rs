@@ -273,9 +273,12 @@ impl RenderOnce for Reorder {
         let dropped = keys.clone();
         div()
             .id(self.id)
+            .debug_selector(|| "reorder-root".into())
             .child(flip)
             .on_drag_move::<RowDrag>(move |event, _, cx| {
-                if event.drag(cx).owner != owner {
+                let drag = event.drag(cx);
+                let owner_matches = drag.owner == owner;
+                if !owner_matches {
                     return;
                 }
                 let pointer = event.event.position.y - event.bounds.top();
@@ -291,7 +294,8 @@ impl RenderOnce for Reorder {
                 });
             })
             .on_drop(move |drag: &RowDrag, window, cx| {
-                if drag.owner != owner {
+                let owner_matches = drag.owner == owner;
+                if !owner_matches {
                     return;
                 }
                 let Some(held) = drops.update(cx, |hold, cx| {

@@ -99,6 +99,7 @@ impl BlockEditor {
             });
         self.clear_span(window, cx);
         self.across.press = None;
+        self.focus_field(key, field, Some(here.at), window, cx);
         match prior.filter(|_| event.modifiers.shift) {
             Some(prior) => {
                 log::info!(
@@ -461,10 +462,7 @@ impl BlockEditor {
             None => {
                 let key = self.fresh_key();
                 let kind = self.blocks[first].kind.next();
-                let data = BlockData {
-                    kind,
-                    texts: vec![tail],
-                };
+                let data = BlockData::new(kind, [tail]);
                 let block = self.build(data, key, window, cx);
                 self.blocks.insert(first + 1, block);
                 Spot {

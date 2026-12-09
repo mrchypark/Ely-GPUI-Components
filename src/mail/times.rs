@@ -77,11 +77,18 @@ pub(super) fn picking(id: &ElementId, window: &mut Window, cx: &mut App) -> Enti
 }
 
 /// The menu row that opens the dialog.
-pub(super) fn pick_item(owner: &'static str, picking: &Entity<Picking>) -> MenuItem {
+pub(super) fn pick_item(
+    owner: &'static str,
+    picking: &Entity<Picking>,
+    disabled: bool,
+) -> MenuItem {
     let picking = picking.clone();
     MenuItem::new("Pick a time…")
         .icon(IconName::Calendar)
         .on_click(move |_, cx| {
+            if disabled {
+                return;
+            }
             log::info!("{owner}: pick a time");
             picking.update(cx, |picking, cx| {
                 picking.open = true;
@@ -104,8 +111,18 @@ pub(super) fn time_dialog(
     ask: Ask,
     zone: &TimeZone,
     on_time: Option<OnTime>,
-    cx: &App,
+    disabled: bool,
+    cx: &mut App,
 ) -> Option<Dialog> {
+    if disabled {
+        if picking.read(cx).open {
+            picking.update(cx, |picking, cx| {
+                *picking = Picking::default();
+                cx.notify();
+            });
+        }
+        return None;
+    }
     let now = picking.read(cx);
     if !now.open {
         return None;

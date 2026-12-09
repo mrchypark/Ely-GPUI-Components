@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, transparent_black,
 };
 
-use super::options::OnFlag;
+use super::{options::OnFlag, select::A11yDisabled};
 use crate::{
     i18n, motion,
     primitives::tab_stop,
@@ -21,6 +21,7 @@ pub struct Switch {
     label: Option<SharedString>,
     name: Option<SharedString>,
     disabled: bool,
+    rtl: bool,
     on_change: Option<OnFlag>,
 }
 
@@ -32,6 +33,7 @@ impl Switch {
             label: None,
             name: None,
             disabled: false,
+            rtl: false,
             on_change: None,
         }
     }
@@ -52,6 +54,12 @@ impl Switch {
         self
     }
 
+    /// Mirrors the control's physical layout while preserving its boolean meaning.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -66,6 +74,9 @@ impl RenderOnce for Switch {
             window,
             cx,
         );
+        if self.disabled && focus.is_focused(window) {
+            window.blur(cx);
+        }
         let changes = motion::changes((self.id.clone(), "changes"), self.on, window, cx);
         let focused = focus.is_focused(window);
         let theme = cx.theme();
@@ -74,12 +85,14 @@ impl RenderOnce for Switch {
         let travel = track.width - track.height;
         let (off, on) = (colors.border_strong, colors.accent);
         let (knob_off, knob_on) = (colors.fg_muted, colors.on_accent);
+        let (off_position, on_position) = if self.rtl { (1.0, 0.0) } else { (0.0, 1.0) };
         let (from, to, fill_from, fill_to, knob_from, knob_to) = if self.on {
-            (0.0, 1.0, off, on, knob_off, knob_on)
+            (off_position, on_position, off, on, knob_off, knob_on)
         } else {
-            (1.0, 0.0, on, off, knob_on, knob_off)
+            (on_position, off_position, on, off, knob_on, knob_off)
         };
         let thumb = div()
+            .debug_selector(|| "switch-thumb".into())
             .h_full()
             .map(|mut thumb| {
                 thumb.style().aspect_ratio = Some(1.0);
@@ -89,6 +102,7 @@ impl RenderOnce for Switch {
             .bg(knob_to)
             .shadow(theme.elevation(Elevation::Raised));
         let rail = div()
+            .debug_selector(|| "switch-track".into())
             .flex()
             .flex_none()
             .items_center()
@@ -104,7 +118,7 @@ impl RenderOnce for Switch {
             })
             .bg(fill_to)
             .when(self.disabled, |rail| rail.opacity(0.5));
-        let rail = if changes == 0 {
+        let rail = if changes == 0 || theme.reduced_motion {
             rail.child(thumb.ml(travel * to)).into_any_element()
         } else {
             let duration = motion::duration(motion::BASE, cx);
@@ -125,8 +139,11 @@ impl RenderOnce for Switch {
             .into_any_element()
         };
         let (id, next, on_change) = (self.id.clone(), !self.on, self.on_change);
-        div()
+        let body = div()
             .id(self.id)
+            .when_some(self.label.clone().or(self.name.clone()), |row, name| {
+                row.debug_selector(|| format!("switch-{name}"))
+            })
             .role(Role::Switch)
             .map(|row| theme.touch_target(row))
             .aria_toggled(self.on.into())
@@ -136,8 +153,9 @@ impl RenderOnce for Switch {
             .when(self.disabled, |row| {
                 row.aria_description(i18n::text(cx, "state.unavailable", &[]))
             })
-            .track_focus(&focus)
+            .when(!self.disabled, |row| row.track_focus(&focus))
             .flex()
+            .when(self.rtl, |row| row.flex_row_reverse())
             .items_center()
             .gap_2()
             .text_size(theme.text_size(TextSize::Base))
@@ -163,6 +181,11 @@ impl RenderOnce for Switch {
                     .flex_1()
                     .min_w_0()
                     .child(label)
-            }))
+            }));
+        if self.disabled {
+            A11yDisabled::new(body).into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 }

@@ -95,10 +95,17 @@ fn document(
     id: ElementId,
     read: Result<Datum, Unread>,
     search: &Entity<TextInput>,
+    disabled: Option<bool>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let copied = window.use_keyed_state((id.clone(), "copied"), cx, |_, _| Copied::default());
+    if let Some(disabled) = disabled
+        && search.read(cx).is_disabled() != disabled
+    {
+        search.update(cx, |search, cx| search.set_disabled(disabled, cx));
+    }
+    let disabled = disabled.unwrap_or(false);
     let query = search.read(cx).text().trim().to_lowercase();
     let theme = cx.theme();
     let body = match read {
@@ -108,21 +115,22 @@ fn document(
             let rows = nodes(&datum, "$", &query, &mut open);
             let root = TreeNode::new("$", "$").note(preview(&datum)).children(rows);
             let copy = copied.clone();
+            let mut tree = Tree::new((id, "tree"), [root])
+                .open(open)
+                .disabled(disabled);
+            if !disabled {
+                tree = tree.on_activate(move |path, _, cx| {
+                    log::info!("document: copied {path}");
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
+                    copy.update(cx, |copied, cx| {
+                        copied.0 = Some(path.clone());
+                        cx.notify();
+                    });
+                });
+            }
             div()
                 .h(theme.list_max_height())
-                .child(
-                    Tree::new((id, "tree"), [root])
-                        .open(open)
-                        .on_activate(move |path, _, cx| {
-                            log::info!("document: copied {path}");
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
-                            copy.update(cx, |copied, cx| {
-                                copied.0 = Some(path.clone());
-                                cx.notify();
-                            });
-                        })
-                        .size_full(),
-                )
+                .child(tree.size_full())
                 .into_any_element()
         }
     };
@@ -148,6 +156,7 @@ pub struct JsonViewer {
     id: ElementId,
     text: SharedString,
     search: Entity<TextInput>,
+    disabled: Option<bool>,
 }
 
 impl JsonViewer {
@@ -161,13 +170,26 @@ impl JsonViewer {
             id: id.into(),
             text: text.into(),
             search: search.clone(),
+            disabled: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
     }
 }
 
 impl RenderOnce for JsonViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        document(self.id, read_json(&self.text), &self.search, window, cx)
+        document(
+            self.id,
+            read_json(&self.text),
+            &self.search,
+            self.disabled,
+            window,
+            cx,
+        )
     }
 }
 
@@ -177,6 +199,7 @@ pub struct YamlViewer {
     id: ElementId,
     text: SharedString,
     search: Entity<TextInput>,
+    disabled: Option<bool>,
 }
 
 impl YamlViewer {
@@ -190,13 +213,26 @@ impl YamlViewer {
             id: id.into(),
             text: text.into(),
             search: search.clone(),
+            disabled: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
     }
 }
 
 impl RenderOnce for YamlViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        document(self.id, read_yaml(&self.text), &self.search, window, cx)
+        document(
+            self.id,
+            read_yaml(&self.text),
+            &self.search,
+            self.disabled,
+            window,
+            cx,
+        )
     }
 }
 

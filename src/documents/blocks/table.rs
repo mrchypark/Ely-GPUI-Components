@@ -59,6 +59,9 @@ pub(crate) fn without_row(merged: &[(usize, usize)], row: usize) -> Vec<(usize, 
 impl BlockEditor {
     /// Adds a row of empty cells at the table's foot.
     pub(crate) fn add_row(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -76,6 +79,9 @@ impl BlockEditor {
 
     /// Adds a column of empty cells at the table's right.
     pub(crate) fn add_column(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -105,6 +111,9 @@ impl BlockEditor {
         column: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -154,6 +163,9 @@ impl BlockEditor {
 
     /// Folds the cell right of `cell` into it, moving its text over; or, when already merged, parts them again.
     pub(crate) fn merge_right(&mut self, key: u64, cell: usize, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let Some(ix) = self.index(key) else {
             return;
         };
@@ -219,6 +231,7 @@ pub(super) fn table(
         IconButton::new((id.clone(), format!("table-{key}-{name}")), icon)
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
+            .disabled(editor.disabled)
             .tooltip(name)
             .on_click(cx.listener(move |editor, _, window, cx| run(editor, key, cell, window, cx)))
     };

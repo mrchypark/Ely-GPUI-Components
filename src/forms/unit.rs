@@ -17,6 +17,7 @@ pub struct UnitInput {
     units: Vec<SharedString>,
     unit: SharedString,
     on_unit: Option<OnUnit>,
+    disabled: bool,
 }
 
 impl UnitInput {
@@ -34,6 +35,7 @@ impl UnitInput {
             units,
             unit,
             on_unit: None,
+            disabled: false,
         }
     }
 
@@ -44,6 +46,22 @@ impl UnitInput {
 
     pub fn precision(mut self, places: usize) -> Self {
         self.field = self.field.precision(places);
+        self
+    }
+
+    pub fn step(mut self, step: f64) -> Self {
+        self.field = self.field.step(step);
+        self
+    }
+
+    pub fn prefix(mut self, prefix: impl Into<SharedString>) -> Self {
+        self.field = self.field.prefix(prefix);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self.field = self.field.disabled(disabled);
         self
     }
 
@@ -72,10 +90,12 @@ impl RenderOnce for UnitInput {
                 self.units[0].clone()
             }
         };
-        let on_unit = self.on_unit;
+        let on_unit = if self.disabled { None } else { self.on_unit };
         let hover = theme.colors.hover;
         let unit = div()
             .id((self.field.id.clone(), "unit"))
+            .debug_selector(|| "unit-input-unit".into())
+            .flex_none()
             .px_1p5()
             .rounded(theme.radius(Radius::Sm))
             .text_color(theme.colors.fg_muted)

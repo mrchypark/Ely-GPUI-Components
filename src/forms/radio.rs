@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::{
-    Choice,
+    A11yDisabled, Choice,
     options::{OnValue, Run, step},
 };
 use crate::{
@@ -116,6 +116,9 @@ impl RenderOnce for Radio {
                 cx,
             ),
         };
+        if self.disabled && focus.is_focused(window) {
+            window.blur(cx);
+        }
         let changes = motion::changes((self.id.clone(), "changes"), self.on, window, cx);
         let focused = focus.is_focused(window);
         let (on, on_select) = (self.on, self.on_select);
@@ -136,7 +139,7 @@ impl RenderOnce for Radio {
             .when(self.disabled, |row| {
                 row.aria_description(i18n::text(cx, "state.unavailable", &[]))
             })
-            .track_focus(&focus)
+            .when(!self.disabled, |row| row.track_focus(&focus))
             .flex()
             .items_center()
             .gap_2()
@@ -159,6 +162,13 @@ impl RenderOnce for Radio {
                     .min_w_0()
                     .child(label)
             }))
+            .map(|row| {
+                if self.disabled {
+                    A11yDisabled::new(row).into_any_element()
+                } else {
+                    row.into_any_element()
+                }
+            })
     }
 }
 
@@ -169,6 +179,7 @@ pub struct RadioGroup {
     choices: Vec<Choice>,
     selected: Option<SharedString>,
     horizontal: bool,
+    disabled: bool,
     on_change: Option<OnValue>,
 }
 
@@ -179,6 +190,7 @@ impl RadioGroup {
             choices: choices.into_iter().collect(),
             selected: None,
             horizontal: false,
+            disabled: false,
             on_change: None,
         }
     }
@@ -191,6 +203,11 @@ impl RadioGroup {
     /// Lays the radios in a row.
     pub fn horizontal(mut self) -> Self {
         self.horizontal = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -207,6 +224,7 @@ impl RenderOnce for RadioGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.choices.len();
         assert!(count > 0, "radio group {:?} has no choices", self.id);
+        let disabled = self.disabled;
         let handles = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, _| Vec::new());
         if handles.read(cx).len() != count {
             handles.update(cx, |handles: &mut Vec<FocusHandle>, cx| {
@@ -219,14 +237,18 @@ impl RenderOnce for RadioGroup {
             .as_ref()
             .and_then(|value| choices.iter().position(|choice| choice.value == *value));
         let stop = match chosen {
-            Some(ix) if !choices[ix].disabled => ix,
+            Some(ix) if !disabled && !choices[ix].disabled => ix,
             _ => step(&choices, count - 1, 1),
         };
         let handles: Vec<FocusHandle> = handles
             .read(cx)
             .iter()
             .enumerate()
-            .map(|(ix, handle)| handle.clone().tab_stop(ix == stop && !choices[ix].disabled))
+            .map(|(ix, handle)| {
+                handle
+                    .clone()
+                    .tab_stop(ix == stop && !disabled && !choices[ix].disabled)
+            })
             .collect();
         let pick: OnValue = {
             let (id, on_change) = (self.id.clone(), self.on_change);
@@ -244,7 +266,7 @@ impl RenderOnce for RadioGroup {
                 let (pick, value) = (pick.clone(), choice.value.clone());
                 Radio::new(("radio", ix), chosen == Some(ix))
                     .label(choice.label.clone())
-                    .disabled(choice.disabled)
+                    .disabled(disabled || choice.disabled)
                     .focus(handles[ix].clone())
                     .on_select(move |window, cx| pick(&value, window, cx))
             })

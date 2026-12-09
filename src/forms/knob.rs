@@ -322,7 +322,9 @@ impl RenderOnce for Knob {
                         );
                     })
                     .on_key_down(move |event, window, cx| {
-                        if let Some(next) = keyed(&event.keystroke.key, value, min, max, step) {
+                        if let Some(next) =
+                            keyed(&event.keystroke.key, value, min, max, step, false, false)
+                        {
                             cx.stop_propagation();
                             keys(next, window, cx);
                         }

@@ -55,7 +55,7 @@ pub use minimap::MiniMap;
 pub use nodes::NodeGraph;
 pub(crate) use paint::{at, finish, outline};
 pub use palette::{BrushSettings, ToolPalette};
-pub(crate) use panel::{OnEdit, caption, color_well, editing};
+pub(crate) use panel::{OnEdit, color_well, editing};
 pub use plane::InfiniteCanvas;
 pub use shape::{Artboard, Corner, Guide, Shape, ShapeKind};
 pub use style::{Border, BorderEditor, ColorPanel, Dash, Shadow, ShadowEditor};

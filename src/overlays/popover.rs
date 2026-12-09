@@ -35,6 +35,7 @@ enum Opener {
 #[derive(Default)]
 struct Pop {
     open: bool,
+    disabled: bool,
     host: Bounds<Pixels>,
     height: Pixels,
     takeover: Option<Entity<Takeover>>,
@@ -48,7 +49,13 @@ fn close(state: &Entity<Pop>, window: &mut Window, cx: &mut App) {
         pop.takeover.take()
     });
     if let Some(takeover) = takeover {
+        let external = window
+            .focused(cx)
+            .filter(|_focus| !takeover.read(cx).focus.contains_focused(window, cx));
         give_back(&takeover, window, cx);
+        if let Some(focus) = external {
+            window.focus(&focus, cx);
+        }
     }
 }
 
@@ -59,6 +66,7 @@ pub struct Popover {
     opener: Opener,
     content: Content,
     usable_bounds: Option<Bounds<Pixels>>,
+    disabled: bool,
 }
 
 impl Popover {
@@ -78,6 +86,7 @@ impl Popover {
             }),
             content: Box::new(move |_, window, cx| content(window, cx).into_any_element()),
             usable_bounds: None,
+            disabled: false,
         }
     }
 
@@ -94,6 +103,7 @@ impl Popover {
                 content(close, window, cx).into_any_element()
             }),
             usable_bounds: None,
+            disabled: false,
         }
     }
 
@@ -121,6 +131,12 @@ impl Popover {
         self
     }
 
+    /// Disables the built-in button and prevents the panel from opening.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Bound placement and scrolling; no content space closes until explicitly reopened.
     pub fn usable_bounds(mut self, bounds: Bounds<Pixels>) -> Self {
         self.usable_bounds = Some(bounds);
@@ -138,11 +154,25 @@ impl RenderOnce for Popover {
             cx.theme().hairline(),
         );
         let state = window.use_keyed_state((self.id.clone(), "popover"), cx, |_, _| Pop::default());
+        state.update(cx, |pop, _| pop.disabled = self.disabled);
+        if self.disabled && state.read(cx).open {
+            let owned = state
+                .read(cx)
+                .takeover
+                .as_ref()
+                .is_some_and(|takeover| takeover.read(cx).focus.contains_focused(window, cx));
+            let keep = window.focused(cx).filter(|_| !owned);
+            close(&state, window, cx);
+            match keep {
+                Some(focus) => window.focus(&focus, cx),
+                None => window.blur(cx),
+            }
+        }
         let open = state.read(cx).open;
         let toggle: Run = {
             let state = state.clone();
             Rc::new(move |window, cx| {
-                if !room {
+                if !room || state.read(cx).disabled {
                     return;
                 }
                 if open {
@@ -158,8 +188,10 @@ impl RenderOnce for Popover {
         };
         let trigger = match self.opener {
             Opener::Button(face) => Button::new((self.id.clone(), "trigger"), face.label)
+                .debug_selector(|| "popover-trigger".into())
                 .variant(face.variant)
                 .size(face.size)
+                .disabled(self.disabled)
                 .when_some(face.icon, |button, icon| button.icon(icon))
                 .on_click(move |_, window, cx| toggle(window, cx))
                 .into_any_element(),

@@ -40,6 +40,7 @@ pub struct EventPopover {
     attendees: Vec<Attendee>,
     on_edit: Option<OnValue>,
     on_delete: Option<OnValue>,
+    disabled: bool,
 }
 
 impl EventPopover {
@@ -58,6 +59,7 @@ impl EventPopover {
             attendees: Vec::new(),
             on_edit: None,
             on_delete: None,
+            disabled: false,
         }
     }
 
@@ -90,6 +92,12 @@ impl EventPopover {
         self.on_delete = Some(Rc::new(handler));
         self
     }
+
+    /// Shows the event details without allowing its actions to run.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 /// A line of the details: an icon, then its words, wrapping.
@@ -110,6 +118,7 @@ fn line(icon: IconName, words: String, cx: &App) -> AnyElement {
 
 impl RenderOnce for EventPopover {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let zone = self
             .zone
             .unwrap_or_else(|| format::system_zone("event popover"));
@@ -124,6 +133,7 @@ impl RenderOnce for EventPopover {
                     Button::new((self.id.clone(), label), label)
                         .variant(variant)
                         .size(ControlSize::Sm)
+                        .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             log::info!("event popover: {label} {key}");
                             close(window, cx);
@@ -186,6 +196,7 @@ impl RenderOnce for EventPopover {
             move |toggle| {
                 EventChip::new(chip_id, event)
                     .zone(chip_zone)
+                    .disabled(disabled)
                     .on_click(move |window, cx| toggle(window, cx))
             },
             details,

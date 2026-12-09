@@ -228,6 +228,7 @@ pub struct ApiRequestBuilder {
     id: ElementId,
     request: ApiRequest,
     variables: Vec<(SharedString, SharedString)>,
+    disabled: bool,
     sending: bool,
     on_send: Option<OnRequest>,
 }
@@ -238,9 +239,15 @@ impl ApiRequestBuilder {
             id: id.into(),
             request,
             variables: Vec::new(),
+            disabled: false,
             sending: false,
             on_send: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// The environment's variables, which `{{name}}` in the address stands for.
@@ -274,6 +281,7 @@ impl ApiRequestBuilder {
 impl RenderOnce for ApiRequestBuilder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (id, request) = (self.id, self.request);
+        let disabled = self.disabled;
         let draft = window.use_keyed_state((id.clone(), "draft"), cx, |window, cx| {
             Draft::filled(&request, window, cx)
         });
@@ -294,11 +302,22 @@ impl RenderOnce for ApiRequestBuilder {
                 draft.password.clone(),
             )
         };
+        for field in [&url, &token, &user, &password] {
+            if field.read(cx).is_disabled() != disabled {
+                field.update(cx, |field, cx| field.set_disabled(disabled, cx));
+            }
+        }
+        if body.read(cx).is_read_only() != disabled {
+            body.update(cx, |body, cx| body.set_read_only(disabled, cx));
+        }
         let (going, missing) = resolve(&now.address(), &self.variables);
         let theme = cx.theme();
         let update = |edit: fn(&mut Draft, SharedString)| {
             let draft = draft.clone();
             move |value: &SharedString, _: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 draft.update(cx, |draft, cx| {
                     edit(draft, value.clone());
                     cx.notify();
@@ -308,6 +327,9 @@ impl RenderOnce for ApiRequestBuilder {
         let pairs = |edit: fn(&mut Draft, Vec<(String, String)>)| {
             let draft = draft.clone();
             move |rows: Vec<(String, String)>, _: &mut Window, cx: &mut App| {
+                if disabled {
+                    return;
+                }
                 draft.update(cx, |draft, cx| {
                     edit(draft, rows);
                     cx.notify();
@@ -319,12 +341,14 @@ impl RenderOnce for ApiRequestBuilder {
                 (id.clone(), format!("params-{}", request.key)),
                 now.params.clone(),
             )
+            .disabled(disabled)
             .on_change(pairs(|draft, rows| draft.params = rows))
             .into_any_element(),
             "headers" => KeyValueInput::new(
                 (id.clone(), format!("headers-{}", request.key)),
                 now.headers.clone(),
             )
+            .disabled(disabled)
             .on_change(pairs(|draft, rows| draft.headers = rows))
             .into_any_element(),
             "body" => div()
@@ -349,6 +373,7 @@ impl RenderOnce for ApiRequestBuilder {
                         ],
                     )
                     .selected(auth.clone())
+                    .disabled(disabled)
                     .on_change(update(|draft, value| draft.auth = value)),
                 )
                 .children((auth == "bearer").then(|| {
@@ -365,8 +390,19 @@ impl RenderOnce for ApiRequestBuilder {
                 }))
                 .into_any_element(),
         };
-        let ready = !now.url.is_empty() && !self.sending;
+        let ready = !now.url.is_empty() && !self.sending && !disabled;
         let (sent, on_send) = (draft.clone(), self.on_send);
+        let tab_change = {
+            let draft = draft.clone();
+            move |value: &SharedString, _: &mut Window, cx: &mut App| {
+                if !disabled {
+                    draft.update(cx, |draft, cx| {
+                        draft.tab = value.clone();
+                        cx.notify();
+                    });
+                }
+            }
+        };
         let key = request.key.clone();
         div()
             .flex()
@@ -386,6 +422,7 @@ impl RenderOnce for ApiRequestBuilder {
                                     .map(|method| Choice::new(method.name(), method.name())),
                             )
                             .selected(now.method.name())
+                            .disabled(disabled)
                             .on_change(update(|draft, value| draft.method = Method::named(&value))),
                         ),
                     )
@@ -401,8 +438,12 @@ impl RenderOnce for ApiRequestBuilder {
                             if self.sending { "Sending…" } else { "Send" },
                         )
                         .variant(ButtonVariant::Primary)
+                        .debug_selector(|| "api-request-send".into())
                         .disabled(!ready)
                         .on_click(move |_, window, cx| {
+                            if !ready {
+                                return;
+                            }
                             let request = sent.read(cx).read(&key, cx);
                             log::info!(
                                 "request builder: send {} {}",
@@ -435,55 +476,19 @@ impl RenderOnce for ApiRequestBuilder {
                         Choice::new("headers", "Headers"),
                         Choice::new("body", "Body"),
                         Choice::new("auth", "Auth"),
-                    ],
+                    ]
+                    .map(|mut choice| {
+                        choice.disabled = disabled;
+                        choice
+                    }),
                     tab,
                 )
-                .on_change(update(|draft, value| draft.tab = value))
+                .on_change(tab_change)
                 .panel(panel),
             )
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ApiRequest, Method, percent, resolve};
-
-    #[test]
-    fn an_address_carries_its_encoded_pairs() {
-        let mut request = ApiRequest::new("r", Method::Get, "https://api.example.com/items");
-        request.params = vec![
-            ("q".into(), "red shoes".into()),
-            ("".into(), "dropped".into()),
-            ("page".into(), "2".into()),
-        ];
-        assert_eq!(
-            request.address(),
-            "https://api.example.com/items?q=red%20shoes&page=2"
-        );
-        assert_eq!(percent("café & co"), "caf%C3%A9%20%26%20co");
-        request.url = "https://api.example.com/items?sort=new".into();
-        request.params.truncate(1);
-        assert_eq!(
-            request.address(),
-            "https://api.example.com/items?sort=new&q=red%20shoes",
-            "pairs join a query already there"
-        );
-    }
-
-    #[test]
-    fn variables_fill_in_and_the_missing_are_named() {
-        let variables = [("host".into(), "api.example.com".into())];
-        assert_eq!(
-            resolve("https://{{host}}/v1?key={{ token }}", &variables),
-            (
-                "https://api.example.com/v1?key={{ token }}".to_string(),
-                vec!["token".to_string()]
-            )
-        );
-        assert_eq!(
-            resolve("{{host}}/{{open", &variables),
-            ("api.example.com/{{open".to_string(), Vec::new()),
-            "braces that never close stay as written"
-        );
-    }
-}
+#[path = "request_tests.rs"]
+mod tests;

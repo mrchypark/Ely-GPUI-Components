@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::{
     buttons::{Button, ButtonVariant},
-    forms::Run,
+    forms::{AccessibleElement, Run, Semantics},
     motion::Pulse,
     overlays::Popover,
     primitives::FocusRing,
@@ -18,6 +18,7 @@ use crate::{
 #[derive(IntoElement)]
 struct Dot {
     id: ElementId,
+    disabled: bool,
     toggle: Run,
 }
 
@@ -28,7 +29,7 @@ impl RenderOnce for Dot {
         // Enlarge the dot hit box for touch; keep the pulse size unchanged.
         let hit = theme.touch_minimum(side.to_pixels(window.rem_size()) * 2.0);
         let toggle = self.toggle;
-        div()
+        let dot = div()
             .id(self.id.clone())
             .flex()
             .flex_none()
@@ -39,17 +40,26 @@ impl RenderOnce for Dot {
             .border_1()
             .border_color(gpui::transparent_black())
             .debug_selector(|| "hotspot-dot".into())
-            .tab_index(0)
-            .focus_ring(cx)
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, window, cx| toggle(window, cx))
             .child(
                 Pulse::new((self.id, "pulse"))
                     .size(side)
                     .rounded_full()
                     .bg(theme.colors.accent),
-            )
+            );
+        let dot = dot.when(!self.disabled, |dot| {
+            dot.tab_index(0)
+                .focus_ring(cx)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, window, cx| toggle(window, cx))
+        });
+        AccessibleElement {
+            body: dot,
+            semantics: Semantics {
+                disabled: self.disabled,
+                ..Default::default()
+            },
+        }
     }
 }
 
@@ -60,6 +70,7 @@ pub struct Hotspot {
     id: ElementId,
     title: SharedString,
     body: SharedString,
+    disabled: bool,
     on_dismiss: Run,
 }
 
@@ -81,14 +92,22 @@ impl Hotspot {
             id: id.into(),
             title: title.into(),
             body: body.into(),
+            disabled: false,
             on_dismiss: Rc::new(on_dismiss),
         }
+    }
+
+    /// Keeps the callout visible while preventing open and dismiss actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for Hotspot {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let dismiss = self.on_dismiss;
         let (dot, got_it) = ((id.clone(), "dot"), (id.clone(), "got-it"));
         let (title, body) = (self.title, self.body);
@@ -96,6 +115,7 @@ impl RenderOnce for Hotspot {
             id.clone(),
             move |toggle| Dot {
                 id: dot.into(),
+                disabled,
                 toggle,
             },
             move |close: Run, _: &mut Window, cx: &mut App| {
@@ -116,6 +136,7 @@ impl RenderOnce for Hotspot {
                             Button::new(got_it, "Got it")
                                 .variant(ButtonVariant::Primary)
                                 .size(ControlSize::Sm)
+                                .disabled(disabled)
                                 .on_click(move |_, window, cx| {
                                     log::info!("hotspot: dismissed");
                                     close(window, cx);
@@ -125,6 +146,7 @@ impl RenderOnce for Hotspot {
                     )
             },
         )
+        .disabled(disabled)
         .when_some(self.usable_bounds, |overlay, bounds| {
             overlay.usable_bounds(bounds)
         })

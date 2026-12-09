@@ -9,7 +9,7 @@ use super::{
     Choice,
     listbox::chosen,
     options::{OnValues, Pick, Popup, step},
-    select::{Picker, measure_anchor, moved},
+    select::{A11yDisabled, Picker, measure_anchor, moved},
 };
 use crate::{
     data_display::Tag,
@@ -81,6 +81,9 @@ impl RenderOnce for MultiSelect {
         );
         let disabled = self.disabled;
         let focus = tab_stop((self.id.clone(), "focus").into(), !disabled, window, cx);
+        if disabled && focus.is_focused(window) {
+            window.blur(cx);
+        }
         let focused = !disabled && focus.is_focused(window);
         let picker =
             window.use_keyed_state((self.id.clone(), "picker"), cx, |_, _| Picker::default());
@@ -171,7 +174,7 @@ impl RenderOnce for MultiSelect {
         div()
             .debug_selector(|| "multi-select-root".into())
             .id(self.id.clone())
-            .track_focus(&focus)
+            .when(!disabled, |field| field.track_focus(&focus))
             .role(Role::ComboBox)
             .when(disabled, |field| {
                 field.aria_description(i18n::text(cx, "state.unavailable", &[]))
@@ -202,10 +205,12 @@ impl RenderOnce for MultiSelect {
             .when(disabled, |field| field.text_color(colors.fg_disabled))
             .text_size(theme.text_size(TextSize::Base))
             .when(!disabled, |field| field.cursor_pointer())
-            .on_click(move |event, _, cx| {
-                if !disabled && matches!(event, ClickEvent::Mouse(_)) {
-                    Picker::show(&click, !open, start, cx)
-                }
+            .when(!disabled, |field| {
+                field.on_click(move |event, _, cx| {
+                    if matches!(event, ClickEvent::Mouse(_)) {
+                        Picker::show(&click, !open, start, cx)
+                    }
+                })
             })
             .on_key_down(move |event, window, cx| {
                 if disabled {
@@ -278,6 +283,13 @@ impl RenderOnce for MultiSelect {
                     }
                     .render(window, cx),
                 )
+            })
+            .map(|field| {
+                if disabled {
+                    A11yDisabled::new(field).into_any_element()
+                } else {
+                    field.into_any_element()
+                }
             })
     }
 }

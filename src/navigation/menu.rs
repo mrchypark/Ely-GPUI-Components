@@ -21,12 +21,15 @@ struct Open {
 }
 
 type PickLink = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
-type Entries = [(SharedString, Vec<Choice>)];
+type Entries = [(SharedString, Vec<Choice>, bool)];
 
 /// The open entry and its marked link, checked against the lists as they are now.
 fn marked(open: &Open, entries: &Entries) -> Option<(usize, usize)> {
     let entry = open.entry.filter(|&entry| entry < entries.len())?;
-    let links = &entries[entry].1;
+    let (_, links, disabled) = &entries[entry];
+    if *disabled {
+        return None;
+    }
     let link = if links.get(open.link).is_some_and(|link| !link.disabled) {
         open.link
     } else {
@@ -50,7 +53,9 @@ fn show(state: &Entity<Open>, entry: Option<usize>, cx: &mut App) {
 pub struct NavigationMenu {
     id: ElementId,
     entries: Vec<(SharedString, Vec<Choice>)>,
+    entry_disabled: Vec<bool>,
     usable_bounds: Option<Bounds<Pixels>>,
+    disabled: bool,
     on_select: Option<OnValue>,
 }
 
@@ -59,7 +64,9 @@ impl NavigationMenu {
         Self {
             id: id.into(),
             entries: Vec::new(),
+            entry_disabled: Vec::new(),
             usable_bounds: None,
+            disabled: false,
             on_select: None,
         }
     }
@@ -79,6 +86,19 @@ impl NavigationMenu {
         let links: Vec<Choice> = links.into_iter().collect();
         assert!(!links.is_empty(), "a navigation menu entry needs links");
         self.entries.push((label.into(), links));
+        self.entry_disabled.push(false);
+        self
+    }
+
+    pub fn entry_disabled(mut self, disabled: bool) -> Self {
+        if let Some(last) = self.entry_disabled.last_mut() {
+            *last = disabled;
+        }
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -93,21 +113,32 @@ impl NavigationMenu {
 
 impl RenderOnce for NavigationMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let count = self.entries.len();
-        let focus = tab_stop((self.id.clone(), "focus").into(), true, window, cx);
+        let entries: Vec<(SharedString, Vec<Choice>, bool)> = self
+            .entries
+            .into_iter()
+            .zip(self.entry_disabled)
+            .map(|((label, links), disabled)| (label, links, disabled))
+            .collect();
+        let count = entries.len();
+        let focus = tab_stop(
+            (self.id.clone(), "focus").into(),
+            !self.disabled,
+            window,
+            cx,
+        );
         let focused = focus.is_focused(window);
         let state = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| Open::default());
         if state.read(cx).anchors.len() != count {
             state.update(cx, |open, _| open.anchors = vec![Bounds::default(); count]);
         }
-        let current = marked(state.read(cx), &self.entries);
+        let current = marked(state.read(cx), &entries);
         if state.read(cx).entry.is_some() && (!focused || current.is_none()) {
             log::info!("navigation menu {:?}: closed, focused {focused}", self.id);
             state.update(cx, |open, _| open.entry = None);
         }
         let open = current.filter(|_| focused).map(|(entry, _)| entry);
         let link = current.map_or(0, |(_, link)| link);
-        let entries = Rc::new(self.entries);
+        let entries = Rc::new(entries);
         let pick: PickLink = {
             let (id, entries, state, on_select) = (
                 self.id.clone(),
@@ -116,8 +147,9 @@ impl RenderOnce for NavigationMenu {
                 self.on_select,
             );
             Rc::new(move |entry, link, window, cx| {
-                let choice = &entries[entry].1[link];
-                if choice.disabled {
+                let (_, links, entry_disabled) = &entries[entry];
+                let choice = &links[link];
+                if *entry_disabled || choice.disabled {
                     return;
                 }
                 let value = choice.value.clone();
@@ -149,64 +181,82 @@ impl RenderOnce for NavigationMenu {
         } else {
             2
         };
-        let triggers = entries.iter().enumerate().map(|(ix, (label, _))| {
-            let on = open == Some(ix);
-            let (press, hover, measure, into) =
-                (state.clone(), state.clone(), state.clone(), focus.clone());
-            div()
-                .id(("entry", ix))
-                .debug_selector(move || format!("navigation-menu-title-{ix}"))
-                .relative()
-                .flex()
-                .items_center()
-                .gap_1()
-                .h(theme.control_height(ControlSize::Md))
-                .map(|entry| theme.touch_target(entry))
-                .px_3()
-                .rounded(theme.radius(Radius::Md))
-                .border_1()
-                .border_color(if focused && on {
-                    colors.focus
-                } else {
-                    gpui::transparent_black()
-                })
-                .text_size(theme.text_size(TextSize::Sm))
-                .text_color(if on { colors.fg } else { colors.fg_muted })
-                .when(on, |entry| entry.bg(colors.hover))
-                .cursor_pointer()
-                .hover(|style| style.text_color(colors.fg))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    window.focus(&into, cx);
-                    show(&press, if on { None } else { Some(ix) }, cx);
-                })
-                .on_hover(move |hovered, _, cx| {
-                    let current = hover.read(cx).entry;
-                    if *hovered && current.is_some() && current != Some(ix) {
-                        show(&hover, Some(ix), cx);
-                    }
-                })
-                .child(label.clone())
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(IconSize::Xs)
-                        .color(colors.fg_subtle),
-                )
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            if measure.read(cx).anchors.get(ix) != Some(&bounds) {
-                                measure.update(cx, |open, _| open.anchors[ix] = bounds);
+        let root_disabled = self.disabled;
+        let triggers = entries
+            .iter()
+            .enumerate()
+            .map(|(ix, (label, _, entry_disabled))| {
+                let on = open == Some(ix);
+                let unavailable = root_disabled || *entry_disabled;
+                let (press, hover, measure, into) =
+                    (state.clone(), state.clone(), state.clone(), focus.clone());
+                div()
+                    .id(("entry", ix))
+                    .debug_selector(move || format!("navigation-menu-title-{ix}"))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(theme.control_height(ControlSize::Md))
+                    .map(|entry| theme.touch_target(entry))
+                    .px_3()
+                    .rounded(theme.radius(Radius::Md))
+                    .border_1()
+                    .border_color(if focused && on {
+                        colors.focus
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .text_size(theme.text_size(TextSize::Sm))
+                    .text_color(if unavailable {
+                        colors.fg_disabled
+                    } else if on {
+                        colors.fg
+                    } else {
+                        colors.fg_muted
+                    })
+                    .when(on && !unavailable, |entry| entry.bg(colors.hover))
+                    .when(!unavailable, |entry| {
+                        entry
+                            .cursor_pointer()
+                            .hover(|style| style.text_color(colors.fg))
+                    })
+                    .when(!unavailable, |entry| {
+                        entry.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            window.focus(&into, cx);
+                            show(&press, if on { None } else { Some(ix) }, cx);
+                        })
+                    })
+                    .when(!unavailable, |entry| {
+                        entry.on_hover(move |hovered, _, cx| {
+                            let current = hover.read(cx).entry;
+                            if *hovered && current.is_some() && current != Some(ix) {
+                                show(&hover, Some(ix), cx);
                             }
-                        },
-                        |_, _, _, _| {},
+                        })
+                    })
+                    .child(label.clone())
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(IconSize::Xs)
+                            .color(colors.fg_subtle),
                     )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-        });
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                if measure.read(cx).anchors.get(ix) != Some(&bounds) {
+                                    measure.update(cx, |open, _| open.anchors[ix] = bounds);
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+            });
         let panel = open.map(|entry| {
             let links = entries[entry].1.iter().enumerate().map(|(ix, choice)| {
                 let pick = pick.clone();
@@ -292,6 +342,9 @@ impl RenderOnce for NavigationMenu {
             .gap_1()
             .when(theme.touch_mode, |menu| menu.w_full().min_w_0().flex_wrap())
             .on_key_down(move |event, window, cx| {
+                if root_disabled || count == 0 {
+                    return;
+                }
                 let key = event.keystroke.key.as_str();
                 let current = marked(keys.read(cx), &key_entries);
                 let entry = current.map(|(entry, _)| entry);

@@ -1,11 +1,14 @@
 use gpui::{
     App, Axis, Bounds, Div, DragMoveEvent, ElementId, Entity, EntityId, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Rems, SharedString,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Rems, Role, SharedString,
     Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*,
     transparent_black,
 };
 
-use super::{Column, table::View};
+use super::{
+    Column,
+    table::{OnSortRequest, View},
+};
 use crate::layout::{bring_into_view, seeded::Seeded};
 use crate::{
     primitives::{DragGhost, FocusRing, Icon, IconName},
@@ -104,12 +107,15 @@ fn reveal(
 }
 
 /// One header cell, sized by its caller: its title and sort mark; a press sorts, a drag moves it, and its right edge resizes. A sortable one is a Tab stop through `focus`, and scrolls into view when focused.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn header(
     id: &ElementId,
     view: &Entity<View>,
     sorting: &Entity<Seeded<Vec<(SharedString, bool)>>>,
     column: &Column,
     focus: Option<FocusHandle>,
+    on_sort_request: Option<OnSortRequest>,
+    disabled: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let sort = sorting.read(cx).value.clone();
@@ -134,6 +140,8 @@ pub(crate) fn header(
             move || format!("table-head {key}")
         })
         .relative()
+        .role(Role::ColumnHeader)
+        .aria_label(column.title.clone())
         .h_full()
         .flex()
         .items_center()
@@ -145,30 +153,40 @@ pub(crate) fn header(
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.fg_muted);
     let revealing = focus.clone().filter(|_| !column.pinned);
-    cell.when_some(focus, |cell, focus| cell.track_focus(&focus).focus_ring(cx))
-        .when(column.sortable, |cell| {
-            let key = key.clone();
-            cell.cursor_pointer()
-                .hover(|style| style.text_color(colors.fg))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |event, _, cx| {
-                    let join = event.modifiers().shift;
+    cell.when_some(focus.filter(|_| !disabled), |cell, focus| {
+        cell.track_focus(&focus).focus_ring(cx)
+    })
+    .when(column.sortable && !disabled, |cell| {
+        let key = key.clone();
+        let on_sort_request = on_sort_request.clone();
+        cell.cursor_pointer()
+            .hover(|style| style.text_color(colors.fg))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(move |event, window, cx| {
+                let join = event.modifiers().shift;
+                pager.update(cx, |view, _| view.page = 0);
+                if let Some(on_sort_request) = &on_sort_request {
+                    on_sort_request(&key, join, window, cx);
+                } else {
                     sorter.update(cx, |sorting, cx| {
                         sorting.value = next_sort(&sorting.value, &key, join);
                         log::info!("data table: sort {:?}", sorting.value);
                         cx.notify();
                     });
-                    pager.update(cx, |view, _| view.page = 0);
-                })
-        })
-        .on_drag(
+                }
+            })
+    })
+    .when(!disabled, |cell| {
+        cell.on_drag(
             Move {
                 owner,
                 key: key.clone(),
             },
             move |_, _, _, cx| DragGhost::new(title.clone(), None, cx),
         )
-        .on_drop({
+    })
+    .when(!disabled, |cell| {
+        cell.on_drop({
             let key = key.clone();
             move |drag: &Move, _, cx| {
                 if drag.owner != owner || drag.key == key {
@@ -181,42 +199,43 @@ pub(crate) fn header(
                 })
             }
         })
-        .child(column.title.clone())
-        .children(mark.map(|(rising, rank)| {
-            div()
-                .flex()
-                .items_center()
-                .child(
-                    Icon::new(if rising {
-                        IconName::ArrowUp
-                    } else {
-                        IconName::ArrowDown
-                    })
-                    .size(IconSize::Xs)
-                    .color(colors.fg_muted),
-                )
-                .children(rank.map(|rank| {
-                    div()
-                        .text_size(theme.text_size(TextSize::Xs))
-                        .child(rank.to_string())
-                }))
-        }))
-        .child(grip(id, &key, owner, sizer, theme.handle_hit(), cx))
-        .child(
-            canvas(
-                move |bounds, window, cx| {
-                    if edges.read(cx).edges.get(&key) != Some(&bounds.left()) {
-                        edges.update(cx, |view, _| view.edges.insert(key.clone(), bounds.left()));
-                    }
-                    if let Some(focus) = &revealing {
-                        reveal(&edges, &key, focus.is_focused(window), bounds, window, cx);
-                    }
-                },
-                |_, _, _, _| {},
+    })
+    .child(column.title.clone())
+    .children(mark.map(|(rising, rank)| {
+        div()
+            .flex()
+            .items_center()
+            .child(
+                Icon::new(if rising {
+                    IconName::ArrowUp
+                } else {
+                    IconName::ArrowDown
+                })
+                .size(IconSize::Xs)
+                .color(colors.fg_muted),
             )
-            .absolute()
-            .inset_0(),
+            .children(rank.map(|rank| {
+                div()
+                    .text_size(theme.text_size(TextSize::Xs))
+                    .child(rank.to_string())
+            }))
+    }))
+    .children((!disabled).then(|| grip(id, &key, owner, sizer, theme.handle_hit(), cx)))
+    .child(
+        canvas(
+            move |bounds, window, cx| {
+                if edges.read(cx).edges.get(&key) != Some(&bounds.left()) {
+                    edges.update(cx, |view, _| view.edges.insert(key.clone(), bounds.left()));
+                }
+                if let Some(focus) = &revealing {
+                    reveal(&edges, &key, focus.is_focused(window), bounds, window, cx);
+                }
+            },
+            |_, _, _, _| {},
         )
+        .absolute()
+        .inset_0(),
+    )
 }
 
 /// The resize grip on a header's right edge.

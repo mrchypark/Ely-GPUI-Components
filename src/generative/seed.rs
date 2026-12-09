@@ -4,7 +4,9 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, ElementId, Entity, EntityId, IntoElement, RenderOnce, Window};
+use gpui::{
+    App, ElementId, Entity, EntityId, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
+};
 
 use crate::{
     buttons::IconButton,
@@ -33,6 +35,7 @@ fn roll() -> u32 {
 pub struct SeedInput {
     id: ElementId,
     field: Entity<TextInput>,
+    rtl: bool,
 }
 
 impl SeedInput {
@@ -40,7 +43,13 @@ impl SeedInput {
         Self {
             id: id.into(),
             field: field.clone(),
+            rtl: false,
         }
+    }
+
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
     }
 
     /// The seed in `field`, read after a `SeedInput` drew it; none while it is empty.
@@ -67,20 +76,35 @@ impl RenderOnce for SeedInput {
                     }
                 };
                 input.set_fit(Rc::new(digits));
-                input.set_text(kept, cx);
+                if input.text() != kept {
+                    input.set_text(kept, cx);
+                }
                 input.set_placeholder("Random", cx);
             });
         }
+        let disabled = {
+            let field = self.field.read(cx);
+            field.is_disabled() || field.is_read_only()
+        };
         let field = self.field.clone();
-        InputGroup::new(&self.field).after(InputAddon::new(
-            IconButton::new((self.id.clone(), "roll"), IconName::Dices)
-                .tooltip("Roll a seed")
-                .on_click(move |_, _, cx| {
-                    let seed = roll();
-                    log::info!("seed input: rolled {seed}");
-                    field.update(cx, |input, cx| input.set_text(seed.to_string(), cx));
-                }),
-        ))
+        div().w_full().flex_1().min_w_0().child(
+            InputGroup::new(&self.field)
+                .rtl(self.rtl)
+                .after(InputAddon::new(
+                    IconButton::new((self.id.clone(), "roll"), IconName::Dices)
+                        .debug_selector(|| "seed-roll".into())
+                        .tooltip("Roll a seed")
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            if disabled {
+                                return;
+                            }
+                            let seed = roll();
+                            log::info!("seed input: rolled {seed}");
+                            field.update(cx, |input, cx| input.set_text(seed.to_string(), cx));
+                        }),
+                )),
+        )
     }
 }
 

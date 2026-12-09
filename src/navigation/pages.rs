@@ -52,6 +52,9 @@ pub struct Pagination {
     near: usize,
     size: ControlSize,
     jump: bool,
+    disabled: bool,
+    previous_disabled: bool,
+    next_disabled: bool,
     on_change: Option<OnPage>,
 }
 
@@ -65,8 +68,26 @@ impl Pagination {
             near: 1,
             size: ControlSize::Sm,
             jump: false,
+            disabled: false,
+            previous_disabled: false,
+            next_disabled: false,
             on_change: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn previous_disabled(mut self, disabled: bool) -> Self {
+        self.previous_disabled = disabled;
+        self
+    }
+
+    pub fn next_disabled(mut self, disabled: bool) -> Self {
+        self.next_disabled = disabled;
+        self
     }
 
     pub fn size(mut self, size: ControlSize) -> Self {
@@ -108,8 +129,9 @@ impl RenderOnce for Pagination {
             pages => page_list(self.page.clamp(1, pages), pages, self.near),
         };
         let (page, pages) = (self.page, self.pages);
+        let disabled = self.disabled;
         let go = {
-            let (id, on_change) = (self.id.clone(), self.on_change);
+            let (id, on_change) = (self.id.clone(), self.on_change.filter(|_| !disabled));
             Rc::new(move |to: usize, window: &mut Window, cx: &mut App| {
                 log::info!("pagination {id:?}: page {to}");
                 if let Some(on_change) = &on_change {
@@ -136,6 +158,7 @@ impl RenderOnce for Pagination {
                     NumberInput::new((self.id.clone(), "jump"), page as f64)
                         .label(to)
                         .range(1.0, pages as f64)
+                        .disabled(disabled)
                         .precision(0)
                         .size(size)
                         .on_commit(move |to, window, cx| {
@@ -154,6 +177,7 @@ impl RenderOnce for Pagination {
                     let go = go.clone();
                     let button = Button::new(("page", number), number.to_string())
                         .size(size)
+                        .disabled(disabled)
                         .variant(if number == page {
                             ButtonVariant::Secondary
                         } else {
@@ -189,7 +213,7 @@ impl RenderOnce for Pagination {
                         .size(size)
                         .variant(ButtonVariant::Ghost)
                         .tooltip(i18n::text(cx, "pagination.previous", &[]))
-                        .disabled(!valid || page == 1)
+                        .disabled(disabled || self.previous_disabled || !valid || page == 1)
                         .on_click(move |_, window, cx| back(page - 1, window, cx)),
                 ),
             )
@@ -200,7 +224,7 @@ impl RenderOnce for Pagination {
                         .size(size)
                         .variant(ButtonVariant::Ghost)
                         .tooltip(i18n::text(cx, "pagination.next", &[]))
-                        .disabled(!valid || page == pages)
+                        .disabled(disabled || self.next_disabled || !valid || page == pages)
                         .on_click(move |_, window, cx| ahead(page + 1, window, cx)),
                 ),
             )
@@ -238,6 +262,8 @@ mod tests {
 pub struct LoadMore {
     id: ElementId,
     loading: bool,
+    disabled: bool,
+    label: gpui::SharedString,
     shown: Option<(usize, usize)>,
     on_load: Option<Run>,
 }
@@ -247,9 +273,21 @@ impl LoadMore {
         Self {
             id: id.into(),
             loading,
+            disabled: false,
+            label: "Load more".into(),
             shown: None,
             on_load: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     /// How many show, of how many there are.
@@ -280,7 +318,9 @@ impl RenderOnce for LoadMore {
             .py_4()
             .when(!done, |more| {
                 more.child(
-                    Button::new((self.id.clone(), "button"), "Load more")
+                    Button::new((self.id.clone(), "button"), self.label)
+                        .debug_selector(|| "load-more-button".into())
+                        .disabled(self.disabled)
                         .loading(self.loading)
                         .on_click(move |_, window, cx| {
                             log::info!("load more {id:?}: asked");

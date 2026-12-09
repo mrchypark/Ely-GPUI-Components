@@ -11,6 +11,7 @@ mod devices;
 mod edit;
 mod hover_touch;
 mod images;
+mod media_upload_playlist_captcha_disabled;
 mod player;
 mod stale;
 mod transcript;

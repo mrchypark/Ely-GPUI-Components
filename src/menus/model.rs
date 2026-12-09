@@ -1,8 +1,13 @@
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc};
 
-use gpui::{App, Bounds, Pixels, SharedString, Window};
+use gpui::{App, Bounds, ElementId, Entity, Pixels, SharedString, Window};
 
-use crate::{forms::Run, navigation::fuzzy, primitives::IconName};
+use crate::{
+    forms::Run,
+    layout::seeded::{Seeded, use_seeded},
+    navigation::fuzzy,
+    primitives::IconName,
+};
 
 pub(super) type PanelsChange = Rc<dyn Fn(&[Bounds<Pixels>])>;
 
@@ -25,6 +30,42 @@ pub struct MenuItem {
     pub(super) disabled: bool,
     pub(super) on_click: Option<Run>,
     pub(super) hits: Vec<Range<usize>>,
+}
+
+/// Seeded local checks for hosts that opt into caller-owned menu selection.
+#[derive(Clone)]
+pub struct MenuSelection(Entity<Seeded<BTreeSet<String>>>);
+
+impl MenuSelection {
+    pub fn seeded(
+        id: impl Into<ElementId>,
+        seed: BTreeSet<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self(use_seeded(id, seed, window, cx))
+    }
+
+    pub fn contains(&self, key: &str, cx: &App) -> bool {
+        self.0.read(cx).value.contains(key)
+    }
+
+    pub fn toggle(&self, key: String, cx: &mut App) {
+        self.0.update(cx, |state, cx| {
+            if !state.value.insert(key.clone()) {
+                state.value.remove(&key);
+            }
+            cx.notify();
+        });
+    }
+
+    pub fn select(&self, scope: &str, key: String, cx: &mut App) {
+        self.0.update(cx, |state, cx| {
+            state.value.retain(|value| !value.starts_with(scope));
+            state.value.insert(key);
+            cx.notify();
+        });
+    }
 }
 
 impl MenuItem {
@@ -157,6 +198,12 @@ impl Menu {
 
     pub fn separator(mut self) -> Self {
         self.entries.push(Entry::Separator);
+        self
+    }
+
+    /// A non-actionable heading without an implied separator.
+    pub fn heading(mut self, title: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Heading(title.into()));
         self
     }
 

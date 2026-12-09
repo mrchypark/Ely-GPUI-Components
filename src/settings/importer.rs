@@ -47,6 +47,7 @@ pub(super) type OnTheme = Rc<dyn Fn(&VsCodeTheme, &mut Window, &mut App)>;
 pub struct ThemeImporter {
     id: ElementId,
     on_apply: OnTheme,
+    disabled: bool,
 }
 
 impl ThemeImporter {
@@ -57,7 +58,14 @@ impl ThemeImporter {
         Self {
             id: id.into(),
             on_apply: Rc::new(on_apply),
+            disabled: false,
         }
+    }
+
+    /// Keeps the import prompt and any read theme visible without accepting files or applying it.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -65,12 +73,17 @@ impl RenderOnce for ThemeImporter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let on_apply = self.on_apply;
+        let disabled = self.disabled;
         let last = window.use_keyed_state((id.clone(), "read"), cx, |_, _| None::<Read>);
         let took = last.clone();
         let zone = DropZone::new((id.clone(), "zone"))
             .kinds(&["json"])
             .hint("A VS Code color theme, as .json")
+            .disabled(disabled)
             .on_drop(move |paths, _, cx| {
+                if disabled {
+                    return;
+                }
                 let path = paths.first().expect("a drop brings a file");
                 let result = read(path);
                 if let Read::Fault(why) = &result {
@@ -85,7 +98,7 @@ impl RenderOnce for ThemeImporter {
             Read::Fault(why) => {
                 InlineMessage::new(Severity::Danger, why.clone()).into_any_element()
             }
-            Read::Theme(read, file) => read_row(read, file, &id, on_apply.clone(), cx),
+            Read::Theme(read, file) => read_row(read, file, &id, on_apply.clone(), disabled, cx),
         });
         div().flex().flex_col().gap_3().child(zone).children(result)
     }
@@ -97,6 +110,7 @@ pub(super) fn read_row(
     file: &SharedString,
     id: &ElementId,
     apply: OnTheme,
+    disabled: bool,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -150,7 +164,11 @@ pub(super) fn read_row(
         .child(
             Button::new((id.clone(), "apply"), "Apply")
                 .variant(ButtonVariant::Primary)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
+                    if disabled {
+                        return;
+                    }
                     log::info!("theme importer: apply");
                     apply(&applied, window, cx)
                 }),

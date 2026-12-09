@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, Bounds, Entity, Pixels, SharedString, Window};
+use gpui::{App, Bounds, Entity, Pixels, Point, SharedString, Window};
 
 use super::{
     edit::{Handle, drawn, hit, inside, resized, snapped},
@@ -63,6 +63,7 @@ pub(super) struct Hand {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) pen: Vec<(f32, f32)>,
     pub(super) writing: Option<SharedString>,
+    pub(super) touch_start: Option<Point<Pixels>>,
 }
 
 /// Shapes a small nudge still counts as a click by, in view pixels.

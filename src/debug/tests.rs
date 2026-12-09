@@ -67,6 +67,7 @@ fn an_empty_gutter_takes_a_press_across_its_row(cx: &mut TestAppContext) {
 struct Points {
     toggles: Rc<RefCell<Vec<(usize, bool)>>>,
     opens: Rc<RefCell<Vec<usize>>>,
+    disabled: bool,
 }
 
 impl Render for Points {
@@ -81,6 +82,7 @@ impl Render for Points {
         };
         div().w(px(400.0)).child(
             BreakpointList::new("points", [point])
+                .disabled(self.disabled)
                 .on_toggle(move |ix, on, _, _| toggles.borrow_mut().push((ix, on)))
                 .on_open(move |ix, _, _| opens.borrow_mut().push(ix)),
         )
@@ -97,6 +99,7 @@ fn a_breakpoints_box_toggles_without_opening_it(cx: &mut TestAppContext) {
     let view = Points {
         toggles: toggles.clone(),
         opens: opens.clone(),
+        disabled: false,
     };
     let (_, cx) = cx.add_window_view(|_, _| view);
     settle(cx);
@@ -110,6 +113,27 @@ fn a_breakpoints_box_toggles_without_opening_it(cx: &mut TestAppContext) {
     cx.simulate_click(point(px(200.0), px(12.0)), Modifiers::none());
     settle(cx);
     assert_eq!(*opens.borrow(), [0], "the row still opens");
+}
+
+#[gpui::test]
+fn a_disabled_breakpoint_stays_readable_but_ignores_row_and_box_presses(cx: &mut TestAppContext) {
+    cx.update(Theme::init);
+    let (toggles, opens) = (
+        Rc::new(RefCell::new(Vec::new())),
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let view = Points {
+        toggles: toggles.clone(),
+        opens: opens.clone(),
+        disabled: true,
+    };
+    let (_, cx) = cx.add_window_view(|_, _| view);
+    settle(cx);
+    cx.simulate_click(point(px(14.0), px(12.0)), Modifiers::none());
+    cx.simulate_click(point(px(200.0), px(12.0)), Modifiers::none());
+    settle(cx);
+    assert!(toggles.borrow().is_empty());
+    assert!(opens.borrow().is_empty());
 }
 
 /// Two spans on one track; it keeps the spans picked.

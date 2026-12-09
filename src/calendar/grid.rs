@@ -58,6 +58,7 @@ pub struct TimeGrid {
     pub(crate) on_create: Option<OnSpan>,
     pub(crate) on_resize: Option<OnResize>,
     pub(crate) on_event: Option<OnValue>,
+    pub(crate) disabled: bool,
 }
 
 impl TimeGrid {
@@ -79,6 +80,7 @@ impl TimeGrid {
             on_create: None,
             on_resize: None,
             on_event: None,
+            disabled: false,
         }
     }
 
@@ -124,6 +126,12 @@ impl TimeGrid {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_event = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows the times without allowing event changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -193,63 +201,69 @@ impl Frame<'_> {
             (self.id.clone(), format!("card-{key}-{day}")),
             event.clone(),
         )
-        .zone(self.zone.clone());
+        .zone(self.zone.clone())
+        .disabled(grid.disabled);
         let card = match grid.on_event.clone() {
-            Some(on_event) => {
+            Some(on_event) if !grid.disabled => {
                 let key = key.clone();
                 card.on_click(move |window, cx| on_event(&key, window, cx))
             }
-            None => card,
+            _ => card,
         };
         let ends = matches!(
             event.when,
             When::Timed { end, .. } if end == moment(day, block.to, self.zone)
         );
-        let handle = grid.on_resize.clone().filter(|_| ends).map(|on_resize| {
-            let (owner, hour, zone, from, to) = (
-                self.owner,
-                self.hour,
-                self.zone.clone(),
-                block.from,
-                block.to,
-            );
-            let (drag, column) = (key.clone(), column.clone());
-            div()
-                .id((self.id.clone(), format!("end-{key}-{day}")))
-                .debug_selector({
-                    let key = key.clone();
-                    move || format!("end {key} {day}")
-                })
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .h_1p5()
-                .cursor_row_resize()
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .on_drag(
-                    Resize {
-                        owner,
-                        key: key.clone(),
-                    },
-                    |_, _, _, cx| cx.new(|_| EmptyView),
-                )
-                .on_drag_move(move |event: &DragMoveEvent<Resize>, window, cx| {
-                    let held = event.drag(cx);
-                    if held.owner != owner || held.key != drag {
-                        return;
-                    }
-                    let top = column.read(cx).bounds.top();
-                    let end = snap((event.event.position.y - top) / hour * 60.0).max(from + SNAP);
-                    if end != to {
-                        log::info!("time grid: {drag} ends at minute {end} of {day}");
-                        on_resize(&drag, moment(day, end, &zone), window, cx);
-                    }
-                })
-        });
+        let handle = grid
+            .on_resize
+            .clone()
+            .filter(|_| ends && !grid.disabled)
+            .map(|on_resize| {
+                let (owner, hour, zone, from, to) = (
+                    self.owner,
+                    self.hour,
+                    self.zone.clone(),
+                    block.from,
+                    block.to,
+                );
+                let (drag, column) = (key.clone(), column.clone());
+                div()
+                    .id((self.id.clone(), format!("end-{key}-{day}")))
+                    .debug_selector({
+                        let key = key.clone();
+                        move || format!("end {key} {day}")
+                    })
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h_1p5()
+                    .cursor_row_resize()
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .on_drag(
+                        Resize {
+                            owner,
+                            key: key.clone(),
+                        },
+                        |_, _, _, cx| cx.new(|_| EmptyView),
+                    )
+                    .on_drag_move(move |event: &DragMoveEvent<Resize>, window, cx| {
+                        let held = event.drag(cx);
+                        if held.owner != owner || held.key != drag {
+                            return;
+                        }
+                        let top = column.read(cx).bounds.top();
+                        let end =
+                            snap((event.event.position.y - top) / hour * 60.0).max(from + SNAP);
+                        if end != to {
+                            log::info!("time grid: {drag} ends at minute {end} of {day}");
+                            on_resize(&drag, moment(day, end, &zone), window, cx);
+                        }
+                    })
+            });
         div()
             .absolute()
             .top(self.y(block.from))
@@ -345,7 +359,7 @@ impl TimeGrid {
                     None => line,
                 }
             }));
-        let Some(on_create) = self.on_create.clone() else {
+        let Some(on_create) = self.on_create.clone().filter(|_| !self.disabled) else {
             return pad.into_any_element();
         };
         let (zone, hour) = (frame.zone.clone(), frame.hour);

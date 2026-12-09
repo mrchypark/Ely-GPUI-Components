@@ -8,7 +8,7 @@ use gpui::{
 use crate::{
     buttons::{IconButton, SegmentedControl},
     canvas::color_well,
-    forms::{ColorPalette, Slider},
+    forms::{Choice, ColorPalette, ColorSwatch, Select, Slider},
     i18n,
     primitives::IconName,
     theme::{ActiveTheme, Density, Mode, TextSize},
@@ -99,6 +99,7 @@ pub struct AccentColorPicker {
     usable_bounds: Option<Bounds<Pixels>>,
     color: Hsla,
     presets: Vec<(SharedString, Hsla)>,
+    disabled: bool,
     on_change: OnColor,
 }
 
@@ -122,15 +123,23 @@ impl AccentColorPicker {
                 .into_iter()
                 .map(|(name, color)| (name.into(), color.into()))
                 .collect(),
+            disabled: false,
             usable_bounds: None,
             on_change: Rc::new(on_change),
         }
+    }
+
+    /// Shows the current color without allowing palette or picker interaction.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for AccentColorPicker {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let on_change = self.on_change;
+        let disabled = self.disabled;
         let (picked, custom) = (on_change.clone(), on_change);
         let report = |on_change: OnColor| {
             move |color: Hsla, window: &mut Window, cx: &mut App| {
@@ -138,7 +147,7 @@ impl RenderOnce for AccentColorPicker {
                 on_change(color, window, cx);
             }
         };
-        let columns = u16::try_from(self.presets.len()).expect("a handful of presets");
+        let columns = u16::try_from(self.presets.len().min(4)).expect("a handful of presets");
         div()
             .debug_selector(|| "accent-color-picker".into())
             .flex()
@@ -149,15 +158,21 @@ impl RenderOnce for AccentColorPicker {
                     ColorPalette::new((self.id.clone(), "presets"), self.presets)
                         .columns(columns)
                         .selected(self.color)
+                        .disabled(disabled)
                         .on_change(report(picked)),
                 ),
             )
-            .child(
+            .child(if disabled {
+                ColorSwatch::new((self.id, "custom"), self.color)
+                    .disabled(true)
+                    .into_any_element()
+            } else {
                 color_well((self.id, "custom").into(), self.color, report(custom))
                     .when_some(self.usable_bounds, |well, bounds| {
                         well.usable_bounds(bounds)
-                    }),
-            )
+                    })
+                    .into_any_element()
+            })
     }
 }
 
@@ -170,6 +185,7 @@ pub struct FontSizeControl {
     size: f32,
     default: f32,
     range: (f32, f32),
+    disabled: bool,
     on_change: OnSize,
 }
 
@@ -194,8 +210,15 @@ impl FontSizeControl {
             size: held("size", size),
             default: held("default", default),
             range,
+            disabled: false,
             on_change: Rc::new(on_change),
         }
+    }
+
+    /// Shows the current size without allowing adjustment or reset.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -205,6 +228,7 @@ impl RenderOnce for FontSizeControl {
         let theme = cx.theme();
         let (slid, reset, default) = (on_change.clone(), on_change, self.default);
         let (low, high) = self.range;
+        let disabled = self.disabled;
         div()
             .flex()
             .flex_col()
@@ -215,10 +239,11 @@ impl RenderOnce for FontSizeControl {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_none().w(theme.label_width()).child(
+                        div().flex_1().min_w_0().max_w_full().child(
                             Slider::new((self.id.clone(), "slider"), self.size as f64)
                                 .range(low as f64, high as f64)
                                 .step(1.0)
+                                .disabled(disabled)
                                 .on_change(move |size, window, cx| {
                                     slid(size as f32, window, cx);
                                 }),
@@ -233,7 +258,7 @@ impl RenderOnce for FontSizeControl {
                     .child(
                         IconButton::new((self.id, "reset"), IconName::RotateCcw)
                             .tooltip("Back to the default size")
-                            .disabled(self.size == default)
+                            .disabled(disabled || self.size == default)
                             .on_click(move |_, window, cx| {
                                 reset(default, window, cx);
                             }),
@@ -260,6 +285,8 @@ pub struct DensitySelector {
     id: ElementId,
     density: Density,
     on_change: OnDensity,
+    disabled: bool,
+    rtl: bool,
 }
 
 const DENSITIES: [(Density, &str); 3] = [
@@ -278,31 +305,75 @@ impl DensitySelector {
             id: id.into(),
             density,
             on_change: Rc::new(on_change),
+            disabled: false,
+            rtl: false,
         }
+    }
+
+    /// Shows density choices without allowing focus or selection.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Places density choices in right-to-left visual order.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
     }
 }
 
 impl RenderOnce for DensitySelector {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_change = self.on_change;
         let (_, words) = DENSITIES
             .iter()
             .find(|(each, _)| *each == self.density)
             .expect("every density is offered");
-        DENSITIES
-            .iter()
-            .fold(
-                SegmentedControl::new(self.id, *words),
-                |control, (_, words)| control.segment(*words, *words, None),
-            )
-            .on_change(move |value, window, cx| {
-                let (chosen, _) = DENSITIES
+        let changed = move |value: &SharedString, window: &mut Window, cx: &mut App| {
+            let (chosen, _) = DENSITIES
+                .iter()
+                .find(|(_, words)| *words == value.as_ref())
+                .expect("a density the control offers");
+            log::info!("density: {chosen:?}");
+            on_change(*chosen, window, cx);
+        };
+        let compact =
+            cx.theme().touch_mode && window.viewport_size().width < window.rem_size() * 24.;
+        let densities: Vec<_> = if self.rtl && !compact {
+            DENSITIES.iter().rev().collect()
+        } else {
+            DENSITIES.iter().collect()
+        };
+        let control = if compact {
+            Select::new(
+                self.id,
+                densities
                     .iter()
-                    .find(|(_, words)| *words == value.as_ref())
-                    .expect("a density the control offers");
-                log::info!("density: {chosen:?}");
-                on_change(*chosen, window, cx);
-            })
+                    .map(|(_, words)| Choice::new(*words, *words)),
+            )
+            .selected(*words)
+            .label("Density")
+            .disabled(self.disabled)
+            .rtl(self.rtl)
+            .on_change(changed)
+            .into_any_element()
+        } else {
+            densities
+                .iter()
+                .fold(
+                    SegmentedControl::new(self.id, *words).disabled(self.disabled),
+                    |control, (_, words)| control.segment(*words, *words, None),
+                )
+                .on_change(changed)
+                .into_any_element()
+        };
+        div()
+            .debug_selector(|| "density-selector".into())
+            .min_w_0()
+            .max_w_full()
+            .when(compact, |choice| choice.w_full())
+            .child(control)
     }
 }
 

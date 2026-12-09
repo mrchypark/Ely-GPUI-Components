@@ -1,6 +1,7 @@
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, ScrollHandle, Stateful, Styled, Window, div, prelude::*,
+    MouseButton, ParentElement, Pixels, Role, ScrollHandle, Stateful, Styled, Window, div,
+    prelude::*,
 };
 
 use super::{
@@ -28,7 +29,7 @@ fn row(item: &MenuItem, ix: usize, current: bool, cx: &App) -> Stateful<Div> {
         Kind::Radio(true) => (Some(IconName::Dot), fg),
         _ => (item.icon, if item.disabled { fg } else { colors.fg_muted }),
     };
-    div()
+    let row = div()
         .id(("row", ix))
         .relative()
         .flex()
@@ -39,6 +40,10 @@ fn row(item: &MenuItem, ix: usize, current: bool, cx: &App) -> Stateful<Div> {
         .px_2()
         .rounded(theme.radius(Radius::Md))
         .text_color(fg)
+        .aria_label(item.label.clone())
+        .when(item.disabled, |row| {
+            row.aria_description(crate::i18n::text(cx, "state.unavailable", &[]))
+        })
         .when(current && !item.disabled, |row| row.bg(colors.hover))
         .when(!item.disabled, |row| row.cursor_pointer())
         .child(
@@ -85,7 +90,12 @@ fn row(item: &MenuItem, ix: usize, current: bool, cx: &App) -> Stateful<Div> {
                     .size(IconSize::Xs)
                     .color(colors.fg_subtle),
             )
-        })
+        });
+    match &item.kind {
+        Kind::Check(on) => row.role(Role::MenuItemCheckBox).aria_toggled((*on).into()),
+        Kind::Radio(on) => row.role(Role::MenuItemRadio).aria_toggled((*on).into()),
+        Kind::Run | Kind::Sub(_) => row.role(Role::MenuItem),
+    }
 }
 
 /// What a menu panel draws from: its host, its model, the open state, and how deep it sits.

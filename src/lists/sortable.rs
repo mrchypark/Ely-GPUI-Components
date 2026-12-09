@@ -89,14 +89,15 @@ impl RenderOnce for SortableList {
                     })
                     .on_reorder(move |from, to, window, cx| dragged(from, to, window, cx)),
                 |list, (ix, (key, item))| {
-                    let pointed = cursor.clone();
+                    let (pointed, row_focus) = (cursor.clone(), focus.clone());
                     list.row(
                         key,
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.focus(&row_focus, cx);
                                 pointed.update(cx, |cursor, cx| {
                                     *cursor = ix;
                                     cx.notify();

@@ -89,9 +89,10 @@ impl RenderOnce for ProxySettings {
                         .join(", "),
                 ),
             };
-            let mut field = |text: String| {
+            let mut field = |label: &str, text: String| {
                 cx.new(|cx| {
                     let mut input = TextInput::new(window, cx);
+                    input.set_label(label, cx);
                     input.set_text(text, cx);
                     input
                 })
@@ -99,9 +100,9 @@ impl RenderOnce for ProxySettings {
             Fields {
                 seed: proxy.clone(),
                 way: way.into(),
-                host: field(host),
-                port: field(port),
-                bypass: field(bypass),
+                host: field("Host", host),
+                port: field("Port", port),
+                bypass: field("Reach straight", bypass),
             }
         };
         let fields = window.use_keyed_state((id.clone(), "fields"), cx, |window, cx| {

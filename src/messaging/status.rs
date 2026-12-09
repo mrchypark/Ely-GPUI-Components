@@ -102,6 +102,7 @@ pub struct StatusSetter {
     suggestions: Vec<Status>,
     on_save: Option<OnStatus>,
     on_clear: Option<Run>,
+    disabled: bool,
 }
 
 impl StatusSetter {
@@ -112,6 +113,7 @@ impl StatusSetter {
             suggestions: Vec::new(),
             on_save: None,
             on_clear: None,
+            disabled: false,
         }
     }
 
@@ -133,6 +135,12 @@ impl StatusSetter {
 
     pub fn on_clear(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_clear = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows the current status but prevents edits and status actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -167,6 +175,7 @@ impl RenderOnce for StatusSetter {
         }
         let now = draft.read(cx).status(cx);
         let input = draft.read(cx).input.clone();
+        input.update(cx, |input, cx| input.set_disabled(self.disabled, cx));
         let emoji_id: ElementId = (self.id.clone(), "emoji").into();
         let inner = dropdown(&emoji_id, window, cx).read(cx).inner.clone();
         let (picked, popup_id, shown) = (draft.clone(), emoji_id.clone(), now.emoji.clone());
@@ -177,7 +186,7 @@ impl RenderOnce for StatusSetter {
                 shown: now.emoji.clone(),
                 placeholder: "".into(),
                 size: ControlSize::Md,
-                disabled: false,
+                disabled: self.disabled,
             },
             move |close, anchor, window, cx| {
                 let theme = cx.theme();
@@ -227,49 +236,53 @@ impl RenderOnce for StatusSetter {
                 .text_color(colors.fg_muted)
                 .child(text)
         };
-        let suggestions = (!self.suggestions.is_empty()).then(|| {
-            let lit = self
-                .suggestions
-                .iter()
-                .position(|suggestion| *suggestion == now)
-                .map(|ix| format!("suggestion-{ix}"));
-            let rows = self.suggestions.iter().enumerate().fold(
-                SelectableList::new((self.id.clone(), "suggestions")),
-                |list, (ix, suggestion)| {
-                    let row = ListItem::new(
-                        (self.id.clone(), format!("suggestion-{ix}")),
-                        suggestion.text.clone(),
-                    )
-                    .trailing(suggestion.clear.label());
-                    let row = match suggestion.emoji.clone() {
-                        Some(emoji) => row.leading(emoji),
-                        None => row,
-                    };
-                    list.row(format!("suggestion-{ix}"), row)
-                },
-            );
-            let (all, filled) = (self.suggestions.clone(), draft.clone());
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(label("Suggestions"))
-                .child(rows.selected(lit).on_change(move |keys, _, cx| {
-                    let key = keys.first().expect("a pick names a suggestion");
-                    let ix: usize = key["suggestion-".len()..]
-                        .parse()
-                        .expect("a suggestion's key holds its place");
-                    log::info!("status setter: suggestion {ix}");
-                    let suggestion = all[ix].clone();
-                    filled.update(cx, |draft, cx| draft.fill(Some(&suggestion), cx));
-                }))
-        });
+        let suggestions =
+            (!self.suggestions.is_empty()).then(|| {
+                let lit = self
+                    .suggestions
+                    .iter()
+                    .position(|suggestion| *suggestion == now)
+                    .map(|ix| format!("suggestion-{ix}"));
+                let rows = self.suggestions.iter().enumerate().fold(
+                    SelectableList::new((self.id.clone(), "suggestions")),
+                    |list, (ix, suggestion)| {
+                        let row = ListItem::new(
+                            (self.id.clone(), format!("suggestion-{ix}")),
+                            suggestion.text.clone(),
+                        )
+                        .trailing(suggestion.clear.label());
+                        let row = match suggestion.emoji.clone() {
+                            Some(emoji) => row.leading(emoji),
+                            None => row,
+                        };
+                        list.row(format!("suggestion-{ix}"), row)
+                    },
+                );
+                let (all, filled) = (self.suggestions.clone(), draft.clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label("Suggestions"))
+                    .child(rows.selected(lit).disabled(self.disabled).on_change(
+                        move |keys, _, cx| {
+                            let key = keys.first().expect("a pick names a suggestion");
+                            let ix: usize = key["suggestion-".len()..]
+                                .parse()
+                                .expect("a suggestion's key holds its place");
+                            log::info!("status setter: suggestion {ix}");
+                            let suggestion = all[ix].clone();
+                            filled.update(cx, |draft, cx| draft.fill(Some(&suggestion), cx));
+                        },
+                    ))
+            });
         let clearing = draft.clone();
         let clear_after = Select::new(
             (self.id.clone(), "clear"),
             ClearAfter::ALL.map(|clear| Choice::new(clear.label(), clear.label())),
         )
         .selected(now.clear.label())
+        .disabled(self.disabled)
         .on_change(move |value, _, cx| {
             let clear = ClearAfter::of(value);
             log::info!("status setter: clear after {}", clear.label());
@@ -282,6 +295,7 @@ impl RenderOnce for StatusSetter {
         let clear = self.on_clear.filter(|_| self.status.is_some()).map(|run| {
             Button::new((self.id.clone(), "remove"), "Clear status")
                 .variant(ButtonVariant::Ghost)
+                .disabled(self.disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("status setter: clear");
                     run(window, cx)
@@ -291,7 +305,7 @@ impl RenderOnce for StatusSetter {
             let saving = draft.clone();
             Button::new((self.id.clone(), "save"), "Save")
                 .variant(ButtonVariant::Primary)
-                .disabled(blank)
+                .disabled(self.disabled || blank)
                 .on_click(move |_, window, cx| {
                     let status = saving.read(cx).status(cx);
                     log::info!("status setter: save {:?} {}", status.emoji, status.text);

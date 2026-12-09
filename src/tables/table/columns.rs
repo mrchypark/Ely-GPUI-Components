@@ -2,7 +2,7 @@ use super::View;
 use crate::{buttons::Button, tables::Column, theme::ActiveTheme, typography::Ellipsis};
 use gpui::{
     App, Bounds, Div, ElementId, Entity, ParentElement, Pixels, SharedString, Styled, Window, div,
-    prelude::*,
+    prelude::*, rems,
 };
 
 pub(super) fn measure(
@@ -39,6 +39,7 @@ pub(super) fn controls(
     view: &Entity<View>,
     columns: &[Column],
     shown: &[usize],
+    disabled: bool,
     cx: &mut App,
 ) -> Option<Div> {
     if !cx.theme().touch_mode {
@@ -109,6 +110,8 @@ pub(super) fn controls(
             div().child(
                 Button::new((id.clone(), "columns"), "Adjust columns")
                     .debug_selector(|| "table-columns-toggle".into())
+                    .full_width()
+                    .disabled(disabled)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         owner.update(cx, |view, cx| {
@@ -124,43 +127,55 @@ pub(super) fn controls(
     if !open {
         return Some(strip);
     }
-    let mut chooser = div().flex().items_center().gap_1();
+    let mut chooser = div().flex().flex_wrap().items_center().gap_1();
     for (name, forward) in [("Previous", false), ("Next", true)] {
         let keys: Vec<_> = visible.iter().map(|col| col.0.clone()).collect();
         let owner = view.clone();
         chooser = chooser.child(
-            div().child(
-                Button::new((id.clone(), name), name)
-                    .debug_selector(move || format!("table-column-{name}"))
-                    .disabled(keys.is_empty())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        owner.update(cx, |view, cx| {
-                            let at = view
-                                .column_target
-                                .as_ref()
-                                .and_then(|key| keys.iter().position(|known| known == key));
-                            let next = match (at, forward) {
-                                (Some(at), true) => (at + 1) % keys.len(),
-                                (Some(at), false) => (at + keys.len() - 1) % keys.len(),
-                                (None, true) => 0,
-                                (None, false) => keys.len() - 1,
-                            };
-                            view.column_target = Some(keys[next].clone());
-                            cx.notify();
-                        });
-                    }),
-            ),
+            div()
+                .flex_1()
+                .flex_basis(rems(6.))
+                .min_w_0()
+                .max_w_full()
+                .child(
+                    Button::new((id.clone(), name), name)
+                        .debug_selector(move || format!("table-column-{name}"))
+                        .full_width()
+                        .horizontal_padding(cx.theme().touch_spacing())
+                        .disabled(disabled || keys.is_empty())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            owner.update(cx, |view, cx| {
+                                let at = view
+                                    .column_target
+                                    .as_ref()
+                                    .and_then(|key| keys.iter().position(|known| known == key));
+                                let next = match (at, forward) {
+                                    (Some(at), true) => (at + 1) % keys.len(),
+                                    (Some(at), false) => (at + keys.len() - 1) % keys.len(),
+                                    (None, true) => 0,
+                                    (None, false) => keys.len() - 1,
+                                };
+                                view.column_target = Some(keys[next].clone());
+                                cx.notify();
+                            });
+                        }),
+                ),
         );
     }
     chooser = chooser.child(
-        div().flex_1().min_w_0().child(Ellipsis::new(
-            at.map(|at| visible[at].1.clone())
-                .unwrap_or_else(|| "Choose a column".into()),
-        )),
+        div()
+            .flex_1()
+            .flex_basis(rems(6.))
+            .min_w_0()
+            .max_w_full()
+            .child(Ellipsis::new(
+                at.map(|at| visible[at].1.clone())
+                    .unwrap_or_else(|| "Choose a column".into()),
+            )),
     );
     let mut actions = div().flex().flex_wrap().gap_1();
-    for (name, disabled) in [
+    for (name, unavailable) in [
         ("Move left", left.is_none()),
         ("Move right", right.is_none()),
         ("Narrower", width.is_none_or(|w| w <= minimum)),
@@ -175,48 +190,56 @@ pub(super) fn controls(
             right.clone()
         };
         actions = actions.child(
-            div().child(
-                Button::new((id.clone(), name), name)
-                    .debug_selector(move || format!("table-column-{name}"))
-                    .disabled(disabled)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let Some(key) = &key else {
-                            return;
-                        };
-                        owner.update(cx, |view, cx| {
-                            if view.column_target.as_ref() != Some(key) {
+            div()
+                .flex_1()
+                .flex_basis(rems(6.))
+                .min_w_0()
+                .max_w_full()
+                .child(
+                    Button::new((id.clone(), name), name)
+                        .debug_selector(move || format!("table-column-{name}"))
+                        .full_width()
+                        .horizontal_padding(cx.theme().touch_spacing())
+                        .disabled(disabled || unavailable)
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let Some(key) = &key else {
                                 return;
-                            }
-                            match name {
-                                "Move left" | "Move right" => {
-                                    if let Some(other) = &neighbor
-                                        && let (Some(a), Some(b)) = (
-                                            view.order.iter().position(|k| k == key),
-                                            view.order.iter().position(|k| k == other),
-                                        )
-                                    {
-                                        view.order.swap(a, b);
+                            };
+                            owner.update(cx, |view, cx| {
+                                if view.column_target.as_ref() != Some(key) {
+                                    return;
+                                }
+                                match name {
+                                    "Move left" | "Move right" => {
+                                        if let Some(other) = &neighbor
+                                            && let (Some(a), Some(b)) = (
+                                                view.order.iter().position(|k| k == key),
+                                                view.order.iter().position(|k| k == other),
+                                            )
+                                        {
+                                            view.order.swap(a, b);
+                                        }
+                                    }
+                                    "Reset width" => {
+                                        view.widths.remove(key);
+                                    }
+                                    _ => {
+                                        if let Some(wide) = view.measured_widths.get(key).copied() {
+                                            let next = if name == "Narrower" {
+                                                wide - step
+                                            } else {
+                                                wide + step
+                                            };
+                                            view.widths
+                                                .insert(key.clone(), next.max(view.narrowest));
+                                        }
                                     }
                                 }
-                                "Reset width" => {
-                                    view.widths.remove(key);
-                                }
-                                _ => {
-                                    if let Some(wide) = view.measured_widths.get(key).copied() {
-                                        let next = if name == "Narrower" {
-                                            wide - step
-                                        } else {
-                                            wide + step
-                                        };
-                                        view.widths.insert(key.clone(), next.max(view.narrowest));
-                                    }
-                                }
-                            }
-                            cx.notify();
-                        });
-                    }),
-            ),
+                                cx.notify();
+                            });
+                        }),
+                ),
         );
     }
     strip = strip.child(chooser).child(actions);

@@ -71,6 +71,7 @@ pub struct ChangesList {
     on_action: Option<OnAction>,
     on_all: Option<OnAll>,
     selected: Option<(ChangeSection, SharedString)>,
+    disabled: bool,
 }
 
 impl ChangesList {
@@ -89,6 +90,7 @@ impl ChangesList {
             on_action: None,
             on_all: None,
             selected: None,
+            disabled: false,
         }
     }
 
@@ -129,10 +131,16 @@ impl ChangesList {
         self.on_all = Some(Rc::new(handler));
         self
     }
+
+    /// Shows changes without allowing open, stage, unstage, discard, or bulk actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl ChangesList {
-    fn row(&self, file: &Changed, section: ChangeSection, cx: &App) -> AnyElement {
+    fn row(&self, file: &Changed, section: ChangeSection, compact: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let (folder, name) = match file.path.rsplit_once('/') {
@@ -149,6 +157,11 @@ impl ChangesList {
             )
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
+            .debug_selector({
+                let selector = format!("changes-{key}-{section:?}-{}", file.path);
+                move || selector
+            })
+            .disabled(self.disabled)
             .tooltip(words)
             .when_some(on_action, |button, on_action| {
                 button.on_click(move |_, window, cx| {
@@ -162,62 +175,129 @@ impl ChangesList {
             .selected
             .as_ref()
             .is_some_and(|(at, chosen)| *at == section && *chosen == file.path);
+        let name_selector = format!("changes-name-{section:?}-{}", file.path);
+        let metadata_selector = format!("changes-metadata-{section:?}-{}", file.path);
+        let actions_selector = format!("changes-actions-{section:?}-{}", file.path);
+        let name = if compact {
+            div()
+                .debug_selector(move || name_selector)
+                .flex_1()
+                .min_w_0()
+                .text_color(colors.fg)
+                .when(file.status == GitStatus::Deleted, |name| {
+                    name.line_through()
+                })
+                .child(Ellipsis::new(name))
+                .into_any_element()
+        } else {
+            div()
+                .debug_selector(move || name_selector)
+                .flex_none()
+                .text_color(colors.fg)
+                .when(file.status == GitStatus::Deleted, |name| {
+                    name.line_through()
+                })
+                .child(name)
+                .into_any_element()
+        };
+        let status = || {
+            div()
+                .flex_none()
+                .debug_selector({
+                    let selector = format!("changes-status-{section:?}-{}", file.path);
+                    move || selector
+                })
+                .child(GitStatusBadge::new(
+                    (self.id.clone(), format!("status-{section:?}-{}", file.path)),
+                    file.status,
+                ))
+        };
+        let metadata = if compact {
+            div()
+                .flex()
+                .debug_selector(move || metadata_selector)
+                .w_full()
+                .min_w_0()
+                .flex_col()
+                .items_stretch()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(status())
+                        .child(name),
+                )
+                .children((!folder.is_empty()).then(|| {
+                    div()
+                        .debug_selector({
+                            let selector = format!("changes-folder-{section:?}-{}", file.path);
+                            move || selector
+                        })
+                        .w_full()
+                        .min_w_0()
+                        .text_color(colors.fg_subtle)
+                        .child(Ellipsis::new(folder))
+                }))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .debug_selector(move || metadata_selector)
+                .flex_1()
+                .min_w_0()
+                .items_baseline()
+                .gap_2()
+                .child(name)
+                .children((!folder.is_empty()).then(|| {
+                    div()
+                        .debug_selector({
+                            let selector = format!("changes-folder-{section:?}-{}", file.path);
+                            move || selector
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(colors.fg_subtle)
+                        .child(Ellipsis::new(folder))
+                }))
+                .into_any_element()
+        };
         div()
             .id((self.id.clone(), format!("row-{section:?}-{}", file.path)))
+            .debug_selector({
+                let selector = format!("changes-row-{section:?}-{}", file.path);
+                move || selector
+            })
             .group(group.clone())
             .role(Role::ListItem)
             .aria_label(file.path.clone())
             .aria_selected(picked)
-            .tab_index(0)
+            .when(!self.disabled, |row| row.tab_index(0))
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_ring(cx)
             .when(picked, |row| row.bg(colors.selection))
             .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
+            .when(compact, |row| row.flex_col().items_stretch().gap_2().p_2())
+            .when(!compact, |row| row.items_center().gap_2().px_2().py_1())
             .rounded(theme.radius(Radius::Sm))
-            .cursor_pointer()
-            .hover(|row| row.bg(colors.hover))
-            .when_some(open, |row, open| {
+            .when(!self.disabled, |row| {
+                row.cursor_pointer().hover(|row| row.bg(colors.hover))
+            })
+            .when_some(open.filter(|_| !self.disabled), |row, open| {
                 row.on_click(move |_, window, cx| {
                     open(&path, section, ChangeAction::Open, window, cx)
                 })
             })
-            .child(GitStatusBadge::new(
-                (self.id.clone(), format!("status-{section:?}-{}", file.path)),
-                file.status,
-            ))
+            .when(!compact, |row| row.child(status()))
+            .child(metadata)
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(colors.fg)
-                            .when(file.status == GitStatus::Deleted, |name| {
-                                name.line_through()
-                            })
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(colors.fg_subtle)
-                            .child(Ellipsis::new(folder)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
+                    .debug_selector(move || actions_selector)
+                    .when(compact, |actions| actions.w_full().justify_end())
+                    .when(!compact, |actions| actions.flex_none())
                     .child(action(
                         "open",
                         IconName::FileText,
@@ -262,7 +342,13 @@ impl ChangesList {
             .into_any_element()
     }
 
-    fn section(&self, section: ChangeSection, files: &[Changed], cx: &App) -> Option<AnyElement> {
+    fn section(
+        &self,
+        section: ChangeSection,
+        files: &[Changed],
+        compact: bool,
+        cx: &App,
+    ) -> Option<AnyElement> {
         if files.is_empty() {
             return None;
         }
@@ -279,52 +365,88 @@ impl ChangesList {
             IconButton::new((self.id.clone(), format!("all-{section:?}")), icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .debug_selector({
+                    let selector = format!("changes-all-{section:?}");
+                    move || selector
+                })
+                .disabled(self.disabled)
                 .tooltip(i18n::text(cx, key, &[]))
-                .when_some(on_all, |button, on_all| {
+                .when_some(on_all.filter(|_| !self.disabled), |button, on_all| {
                     button.on_click(move |_, window, cx| on_all(stage, window, cx))
                 })
         });
+        let heading_selector = format!("changes-heading-{section:?}");
+        let count_selector = format!("changes-count-{section:?}");
+        let controls_selector = format!("changes-header-controls-{section:?}");
+        let header_selector = format!("changes-header-{section:?}");
         Some(
             div()
                 .flex()
                 .flex_col()
                 .child(
                     div()
+                        .debug_selector(move || header_selector)
                         .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
+                        .flex_row()
+                        .when(compact, |header| {
+                            header.flex_col().items_stretch().gap_2().p_2()
+                        })
+                        .when(!compact, |header| {
+                            header.items_center().gap_2().px_2().py_1()
+                        })
                         .text_size(theme.text_size(TextSize::Xs))
                         .text_color(colors.fg_muted)
                         .child(
                             div()
-                                .flex_1()
+                                .debug_selector(move || heading_selector)
+                                .when(compact, |heading| heading.w_full().min_w_0())
+                                .when(!compact, |heading| heading.flex_1().min_w_0())
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(i18n::text(cx, section.key(), &[])),
                         )
-                        .child(tabular(div()).child(files.len().to_string()))
-                        .children(button),
+                        .child(
+                            div()
+                                .debug_selector(move || controls_selector)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .when(!compact, |controls| controls.flex_none().min_w_0())
+                                .when(compact, |controls| controls.items_center().gap_2())
+                                .when(!compact, |controls| controls.gap_2())
+                                .child(
+                                    tabular(div().debug_selector(move || count_selector))
+                                        .child(files.len().to_string()),
+                                )
+                                .children(button),
+                        ),
                 )
-                .children(files.iter().map(|file| self.row(file, section, cx)))
+                .children(
+                    files
+                        .iter()
+                        .map(|file| self.row(file, section, compact, cx)),
+                )
                 .into_any_element(),
         )
     }
 }
 
 impl RenderOnce for ChangesList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let compact = theme.touch_mode
+            && window.viewport_size().width
+                < theme.touch_compact_width().max(window.rem_size() * 37.5);
         let sections = [
-            self.section(ChangeSection::Conflicted, &self.conflicted, cx),
-            self.section(ChangeSection::Staged, &self.staged, cx),
-            self.section(ChangeSection::Unstaged, &self.unstaged, cx),
-            self.section(ChangeSection::Untracked, &self.untracked, cx),
-            self.section(ChangeSection::Ignored, &self.ignored, cx),
+            self.section(ChangeSection::Conflicted, &self.conflicted, compact, cx),
+            self.section(ChangeSection::Staged, &self.staged, compact, cx),
+            self.section(ChangeSection::Unstaged, &self.unstaged, compact, cx),
+            self.section(ChangeSection::Untracked, &self.untracked, compact, cx),
+            self.section(ChangeSection::Ignored, &self.ignored, compact, cx),
         ];
         div()
             .flex()
             .flex_col()
+            .when(compact, |list| list.w_full())
             .gap_2()
             .text_size(theme.text_size(TextSize::Sm))
             .children(sections.into_iter().flatten())
@@ -337,115 +459,6 @@ const SUBJECT: (usize, usize) = (50, 72);
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A commit message, its counted subject, body, and button.
-#[derive(IntoElement)]
-pub struct CommitInput {
-    id: ElementId,
-    subject: Entity<TextInput>,
-    body: Entity<TextInput>,
-    branch: SharedString,
-    staged: usize,
-    amend: bool,
-    on_amend: Option<OnAll>,
-    on_commit: Option<Run>,
-}
-
-impl CommitInput {
-    pub fn new(
-        id: impl Into<ElementId>,
-        subject: &Entity<TextInput>,
-        body: &Entity<TextInput>,
-        branch: impl Into<SharedString>,
-        staged: usize,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            subject: subject.clone(),
-            body: body.clone(),
-            branch: branch.into(),
-            staged,
-            amend: false,
-            on_amend: None,
-            on_commit: None,
-        }
-    }
-
-    pub fn amend(mut self, amend: bool) -> Self {
-        self.amend = amend;
-        self
-    }
-
-    pub fn on_amend(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_amend = Some(Rc::new(handler));
-        self
-    }
-
-    pub fn on_commit(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_commit = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for CommitInput {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let colors = theme.colors.clone();
-        let length = self.subject.read(cx).text().chars().count();
-        let ready = length > 0 && (self.staged > 0 || self.amend);
-        let count = match length {
-            length if length > SUBJECT.1 => colors.danger,
-            length if length > SUBJECT.0 => colors.warning,
-            _ => colors.fg_subtle,
-        };
-        let commit = self.on_commit.filter(|_| ready);
-        let submit = commit.clone();
-        let label = if self.amend {
-            i18n::text(cx, "git.commit.amend_to", &[("branch", &self.branch)])
-        } else {
-            i18n::text(cx, "git.commit.commit_to", &[("branch", &self.branch)])
-        };
-        let amend = Checkbox::new((self.id.clone(), "amend"), self.amend).label(i18n::text(
-            cx,
-            "git.commit.amend",
-            &[],
-        ));
-        let amend = match self.on_amend {
-            Some(on_amend) => amend.on_change(move |on, window, cx| on_amend(on, window, cx)),
-            None => amend,
-        };
-        div()
-            .id(self.id.clone())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_size(theme.text_size(TextSize::Sm))
-            .capture_action(move |_: &Submit, window, cx| {
-                if let Some(submit) = &submit {
-                    cx.stop_propagation();
-                    submit(window, cx)
-                }
-            })
-            .child(
-                Input::new(&self.subject).suffix(
-                    tabular(div().text_color(count)).child(format!("{length}/{}", SUBJECT.0)),
-                ),
-            )
-            .child(Input::new(&self.body))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(amend))
-                    .child(
-                        Button::new((self.id.clone(), "commit"), label)
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .disabled(!ready)
-                            .when_some(commit, |button, commit| {
-                                button.on_click(move |_, window, cx| commit(window, cx))
-                            }),
-                    ),
-            )
-    }
-}
+#[path = "commit_input.rs"]
+mod commit_input;
+pub use commit_input::CommitInput;

@@ -56,6 +56,7 @@ pub struct TimeTracker {
     running: Option<(SharedString, Instant)>,
     on_start: Option<OnStart>,
     on_stop: Option<OnStop>,
+    disabled: bool,
 }
 
 impl TimeTracker {
@@ -66,12 +67,19 @@ impl TimeTracker {
             running: None,
             on_start: None,
             on_stop: None,
+            disabled: false,
         }
     }
 
     /// The task running and when it started, by the executor's clock.
     pub fn running(mut self, task: impl Into<SharedString>, since: Instant) -> Self {
         self.running = Some((task.into(), since));
+        self
+    }
+
+    /// Keeps elapsed time and entries visible without allowing timer changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -97,6 +105,10 @@ impl RenderOnce for TimeTracker {
         let field = window.use_keyed_state((id.clone(), "task"), cx, |window, cx| {
             TextInput::new(window, cx).placeholder("What are you working on?")
         });
+        let disabled = self.disabled;
+        if field.read(cx).is_disabled() != disabled {
+            field.update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
         if self.running.is_some() {
             window.use_keyed_state((id.clone(), "tick"), cx, |window, cx| -> Task<()> {
                 cx.spawn_in(window, async move |ticker, cx| {
@@ -115,11 +127,17 @@ impl RenderOnce for TimeTracker {
             .running
             .as_ref()
             .map_or(Duration::ZERO, |(_, since)| now.duration_since(*since));
-        let action = tab_stop((id.clone(), "action").into(), true, window, cx);
+        let action = tab_stop((id.clone(), "action").into(), !disabled, window, cx);
+        if disabled && action.is_focused(window) {
+            window.blur(cx);
+        }
         let start: Run = {
             let (id, field, on_start, action) =
                 (id.clone(), field.clone(), self.on_start, action.clone());
             Rc::new(move |window, cx| {
+                if disabled {
+                    return;
+                }
                 let task = SharedString::from(field.read(cx).text().trim().to_string());
                 if task.is_empty() {
                     log::info!("time tracker {id:?}: nothing named to time");
@@ -141,6 +159,9 @@ impl RenderOnce for TimeTracker {
                 field.read(cx).focus().clone(),
             );
             Rc::new(move |window, cx| {
+                if disabled {
+                    return;
+                }
                 let now = cx.background_executor().now();
                 log::info!("time tracker {id:?}: stop");
                 window.focus(&typing, cx);
@@ -162,8 +183,9 @@ impl RenderOnce for TimeTracker {
                     .flex_1()
                     .min_w_0()
                     .capture_action(|_: &Enter, _, cx| cx.stop_propagation())
+                    .debug_selector(|| "time-tracker-input".into())
                     .on_key_up(move |event, window, cx| {
-                        if event.keystroke.key == "enter" {
+                        if !disabled && event.keystroke.key == "enter" {
                             typed(window, cx)
                         }
                     })
@@ -175,7 +197,9 @@ impl RenderOnce for TimeTracker {
             (id.clone(), "action"),
             if running { "Stop" } else { "Start" },
         )
+        .debug_selector(|| "time-tracker-action".into())
         .focus_handle(&action)
+        .disabled(disabled)
         .variant(if running {
             ButtonVariant::default()
         } else {

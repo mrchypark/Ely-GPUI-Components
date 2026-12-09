@@ -15,6 +15,8 @@ pub struct SearchPalette {
     id: ElementId,
     usable_bounds: Option<Bounds<Pixels>>,
     search: Search,
+    selected: Option<SharedString>,
+    disabled: bool,
     on_open: Option<OnValue>,
     on_close: Run,
 }
@@ -30,6 +32,8 @@ impl SearchPalette {
             id: id.into(),
             search: Rc::new(search),
             usable_bounds: None,
+            selected: None,
+            disabled: false,
             on_open: None,
             on_close: Rc::new(on_close),
         }
@@ -40,6 +44,16 @@ impl SearchPalette {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn selected(mut self, value: impl Into<SharedString>) -> Self {
+        self.selected = Some(value.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -59,6 +73,8 @@ impl SearchPalette {
             id,
             search,
             usable_bounds: None,
+            selected: None,
+            disabled: false,
             on_open,
             on_close,
         }
@@ -68,20 +84,20 @@ impl SearchPalette {
         let placeholder = i18n::text(cx, "palette.search.placeholder", &[]);
         let input = query_field(&self.id, placeholder, window, cx);
         let query = input.read(cx).text().trim().to_string();
-        let groups = (self.search)(&query)
+        let results = (self.search)(&query);
+        let disabled = results
+            .iter()
+            .flat_map(|(_, results)| results)
+            .filter(|result| result.disabled)
+            .map(|result| result.value.clone())
+            .collect();
+        let groups = results
             .into_iter()
             .filter(|(_, results)| !results.is_empty())
             .map(|(title, results)| Group {
                 title: Some(title),
                 rows: results
                     .into_iter()
-                    .inspect(|result| {
-                        assert!(
-                            !result.disabled,
-                            "search result {} is disabled",
-                            result.value
-                        );
-                    })
                     .map(|result| Row {
                         value: result.value.clone(),
                         name: result.label.clone(),
@@ -101,6 +117,9 @@ impl SearchPalette {
             input,
             groups,
             start: 0,
+            selected: self.selected,
+            disabled,
+            enabled: !self.disabled,
             empty: if query.is_empty() {
                 i18n::text(cx, "palette.search.idle", &[])
             } else {

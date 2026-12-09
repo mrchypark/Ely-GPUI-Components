@@ -48,6 +48,7 @@ fn places(parameter: &Parameter) -> usize {
 pub struct ParameterPanel {
     id: ElementId,
     parameters: Vec<Parameter>,
+    disabled: bool,
     on_change: OnParameter,
 }
 
@@ -81,8 +82,15 @@ impl ParameterPanel {
         Self {
             id: id.into(),
             parameters,
+            disabled: false,
             on_change: Rc::new(on_change),
         }
+    }
+
+    /// Keeps parameter values visible without allowing slider changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -90,6 +98,7 @@ impl RenderOnce for ParameterPanel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
+        let disabled = self.disabled;
         div()
             .flex()
             .flex_col()
@@ -124,9 +133,12 @@ impl RenderOnce for ParameterPanel {
                         Slider::new((self.id.clone(), format!("slider-{key}")), parameter.value)
                             .range(parameter.min, parameter.max)
                             .step(parameter.step)
+                            .disabled(disabled)
                             .on_change(move |value, window, cx| {
-                                log::info!("parameters: {key} {value}");
-                                change(&key, value, window, cx)
+                                if !disabled {
+                                    log::info!("parameters: {key} {value}");
+                                    change(&key, value, window, cx)
+                                }
                             }),
                     )
                     .children(parameter.hint.map(|hint| {
@@ -252,6 +264,7 @@ pub struct SystemPromptEditor {
     field: Entity<TextInput>,
     tokens: usize,
     limit: usize,
+    disabled: bool,
     on_reset: Option<Run>,
 }
 
@@ -268,6 +281,7 @@ impl SystemPromptEditor {
             field: field.clone(),
             tokens,
             limit,
+            disabled: false,
             on_reset: None,
         }
     }
@@ -277,11 +291,18 @@ impl SystemPromptEditor {
         self.on_reset = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the supplied prompt readable while disabling Reset.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for SystemPromptEditor {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let disabled = self.disabled;
         div()
             .flex()
             .flex_col()
@@ -301,9 +322,12 @@ impl RenderOnce for SystemPromptEditor {
                         Button::new((self.id.clone(), "reset"), "Reset")
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
+                            .disabled(disabled)
                             .on_click(move |_, window, cx| {
-                                log::info!("system prompt: reset");
-                                reset(window, cx)
+                                if !disabled {
+                                    log::info!("system prompt: reset");
+                                    reset(window, cx)
+                                }
                             })
                     })),
             )

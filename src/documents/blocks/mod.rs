@@ -25,59 +25,16 @@ pub(crate) use media::source;
 use super::markdown::markdown_highlights;
 use crate::forms::{History, InputEvent, TextInput, code_highlights};
 
-/// A block as the editor gives it out and takes it in: its kind and the text of each of its fields.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BlockData {
-    pub kind: BlockKind,
-    pub texts: Vec<String>,
-}
-
-impl BlockData {
-    pub fn new(kind: BlockKind, texts: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        let texts: Vec<String> = texts.into_iter().map(Into::into).collect();
-        assert!(
-            kind.accepts(texts.len()),
-            "a {} block cannot hold {} fields",
-            kind.label(),
-            texts.len()
-        );
-        Self { kind, texts }
-    }
-}
-
-/// What a block editor tells its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlockEvent {
-    Changed,
-}
-
-/// Renders a diagram's source to SVG, or says what is wrong with it.
-pub(crate) type RenderDiagram = Rc<dyn Fn(&str) -> Result<String, String>>;
-
-/// Text shared by synced blocks, by name, across every editor in the app.
-#[derive(Default)]
-struct SyncedTexts(HashMap<SharedString, String>);
-
-impl Global for SyncedTexts {}
-
-pub(crate) struct Block {
-    pub key: u64,
-    pub kind: BlockKind,
-    pub fields: Vec<Entity<TextInput>>,
-    _changes: Vec<Subscription>,
-}
-
-/// The whole document as undo keeps it, and where the caret was: block, field and selection.
-#[derive(Clone, Debug)]
-struct Snapshot {
-    blocks: Vec<(u64, BlockData)>,
-    caret: Option<(u64, usize, std::ops::Range<usize>)>,
-}
+mod data;
+pub(super) use data::Block;
+pub use data::{BlockData, BlockEvent};
+use data::{RenderDiagram, Snapshot, SyncedTexts};
+mod ops;
 
 /// A document of blocks, Notion-like, that fills its box and scrolls, keeping the caret in view: prose, lists and to-dos, quotes and callouts, toggles, code, math, diagrams, dividers, tables, media, columns and synced blocks. Markdown at a paragraph's start changes its kind; `/` offers every kind; `@` and `:` suggest people and emoji; blocks drag by their handle. Undo covers text and structure alike.
 pub struct BlockEditor {
     pub(crate) blocks: Vec<Block>,
-    next: u64,
+    pub(super) next: u64,
     history: History<Snapshot>,
     current: Snapshot,
     /// The field that last held focus, as block and field.
@@ -86,6 +43,7 @@ pub struct BlockEditor {
     typed_from: Option<(u64, usize, std::ops::Range<usize>)>,
     pub(crate) people: Vec<SharedString>,
     pub(crate) diagram: Option<RenderDiagram>,
+    pub(super) disabled: bool,
     scroll: ScrollHandle,
     across: span::Across,
     /// The caret last brought into view: field, selection and length.
@@ -110,6 +68,7 @@ impl BlockEditor {
             typed_from: None,
             people: Vec::new(),
             diagram: None,
+            disabled: false,
             scroll: ScrollHandle::new(),
             across: span::Across::default(),
             revealed: None,
@@ -131,9 +90,48 @@ impl BlockEditor {
     }
 
     /// Draws diagram blocks: their source to SVG, or an error to show in its place.
-    pub fn diagrams(mut self, render: impl Fn(&str) -> Result<String, String> + 'static) -> Self {
+    pub fn diagrams(
+        mut self,
+        render: impl Fn(&str, &App) -> Result<String, String> + 'static,
+    ) -> Self {
         self.diagram = Some(Rc::new(render));
         self
+    }
+
+    /// Prevents user edits while keeping the document scrollable.
+    pub fn disabled(mut self, disabled: bool, cx: &mut Context<Self>) -> Self {
+        self.set_disabled(disabled, cx);
+        self
+    }
+
+    /// Changes editability after construction while keeping the document scrollable.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled == disabled {
+            return;
+        }
+        self.disabled = disabled;
+        for block in &self.blocks {
+            for field in &block.fields {
+                field.update(cx, |field, cx| field.set_disabled(disabled, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Marks the editable fields required and, when present, exposes `error` as their invalid description.
+    pub fn set_validation(&mut self, required: bool, error: Option<&str>, cx: &mut Context<Self>) {
+        let invalid = error.is_some();
+        let description: SharedString = error.unwrap_or_default().into();
+        for block in &self.blocks {
+            for (field_ix, field) in block.fields.iter().enumerate() {
+                let identifier = format!("block-{}-{field_ix}", block.key).into();
+                let description = description.clone();
+                field.update(cx, |field, cx| {
+                    field.set_accessibility(identifier, description, required, invalid, None, 0, cx)
+                });
+            }
+        }
+        cx.notify();
     }
 
     /// The document as it stands.
@@ -171,12 +169,12 @@ impl BlockEditor {
         field
     }
 
-    fn fresh_key(&mut self) -> u64 {
+    pub(super) fn fresh_key(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
 
-    fn build(
+    pub(super) fn build(
         &mut self,
         data: BlockData,
         key: u64,
@@ -211,15 +209,23 @@ impl BlockEditor {
             .iter()
             .map(|field| Self::watch(key, field, window, cx))
             .collect();
-        Block {
+        let block = Block {
             key,
+            id: data.id,
+            label: data.label,
             kind: data.kind,
             fields,
             _changes: changes,
+        };
+        if self.disabled {
+            for field in &block.fields {
+                field.update(cx, |field, cx| field.set_disabled(true, cx));
+            }
         }
+        block
     }
 
-    fn watch(
+    pub(super) fn watch(
         key: u64,
         field: &Entity<TextInput>,
         window: &mut Window,
@@ -327,7 +333,7 @@ impl BlockEditor {
     }
 
     /// Takes in synced text written elsewhere.
-    fn pull(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pull(&mut self, cx: &mut Context<Self>) {
         let shared: Vec<(Entity<TextInput>, String)> = self
             .blocks
             .iter()
@@ -365,128 +371,5 @@ impl BlockEditor {
             field.update(cx, |field, cx| field.select(at..at, cx));
         }
         window.focus(&field.focus_handle(cx), cx);
-    }
-
-    /// Adds a block after `after`, or first, and puts the caret in it.
-    pub fn insert(
-        &mut self,
-        after: Option<u64>,
-        data: BlockData,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let at = match after {
-            None => 0,
-            Some(after) => self
-                .found(after, "insert after")
-                .map_or(self.blocks.len(), |ix| ix + 1),
-        };
-        self.before_change(cx);
-        let key = self.fresh_key();
-        let block = self.build(data, key, window, cx);
-        log::info!("block editor: {} block at {at}", block.kind.label());
-        let end = block
-            .fields
-            .first()
-            .map(|field| field.read(cx).text().len());
-        self.blocks.insert(at, block);
-        self.after_change(cx);
-        self.focus_field(key, 0, end, window, cx);
-        key
-    }
-
-    /// Changes a block's kind, keeping its first field's text; fields the new kind needs start empty.
-    pub fn turn_into(
-        &mut self,
-        key: u64,
-        kind: BlockKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ix) = self.found(key, "turn") else {
-            return;
-        };
-        self.before_change(cx);
-        let first = self.blocks[ix]
-            .fields
-            .first()
-            .map(|field| field.read(cx).text().to_string())
-            .unwrap_or_default();
-        let mut texts = vec![String::new(); kind.fields()];
-        if let Some(text) = texts.first_mut() {
-            *text = first;
-        }
-        log::info!("block editor: block {key} turns into {}", kind.label());
-        let block = self.build(BlockData { kind, texts }, key, window, cx);
-        self.blocks[ix] = block;
-        self.after_change(cx);
-        self.focus_field(key, 0, None, window, cx);
-    }
-
-    /// Changes a block's kind in place, as a to-do's box or a toggle's state does.
-    pub fn set_kind(&mut self, key: u64, kind: BlockKind, cx: &mut Context<Self>) {
-        let Some(ix) = self.found(key, "set the kind of") else {
-            return;
-        };
-        assert!(
-            kind.accepts(self.blocks[ix].fields.len()),
-            "set_kind keeps the fields; turn_into changes them"
-        );
-        self.before_change(cx);
-        self.blocks[ix].kind = kind;
-        self.after_change(cx);
-    }
-
-    pub fn remove(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.found(key, "remove") else {
-            return;
-        };
-        self.before_change(cx);
-        log::info!("block editor: block {key} removed");
-        self.blocks.remove(ix);
-        self.after_change(cx);
-        if let Some(previous) = ix.checked_sub(1).and_then(|ix| self.blocks.get(ix)) {
-            let key = previous.key;
-            let end = previous
-                .fields
-                .first()
-                .map(|field| field.read(cx).text().len());
-            self.focus_field(key, 0, end, window, cx);
-        }
-    }
-
-    pub fn duplicate(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.found(key, "duplicate") else {
-            return;
-        };
-        let data = self.snapshot(cx).blocks[ix].1.clone();
-        self.insert(Some(key), data, window, cx);
-    }
-
-    /// Moves the block at `from` to place `to`.
-    pub fn move_block(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from >= self.blocks.len() {
-            log::error!(
-                "block editor: no block at {from} of {} to move",
-                self.blocks.len()
-            );
-            return;
-        }
-        self.before_change(cx);
-        log::info!("block editor: block moved from {from} to {to}");
-        let block = self.blocks.remove(from);
-        self.blocks.insert(to.min(self.blocks.len()), block);
-        self.after_change(cx);
-    }
-
-    /// Whether `key`'s field `field` holds focus.
-    pub(crate) fn focused(&self, window: &Window, cx: &App) -> Option<(u64, usize)> {
-        self.blocks.iter().find_map(|block| {
-            block
-                .fields
-                .iter()
-                .position(|field| field.focus_handle(cx).is_focused(window))
-                .map(|ix| (block.key, ix))
-        })
     }
 }

@@ -1,6 +1,6 @@
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
-    prelude::*,
+    App, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, prelude::*,
 };
 
 use crate::{
@@ -17,6 +17,8 @@ enum Cell {
 /// Options side by side: a column each, a row per feature, a value or a mark in each cell. One column can stand out.
 #[derive(IntoElement)]
 pub struct Comparison {
+    id: Option<ElementId>,
+    debug_selector: Option<SharedString>,
     columns: Vec<SharedString>,
     featured: Option<usize>,
     rows: Vec<(SharedString, Vec<Cell>)>,
@@ -27,10 +29,24 @@ impl Comparison {
         let columns: Vec<SharedString> = columns.into_iter().map(Into::into).collect();
         assert!(!columns.is_empty(), "a comparison needs an option");
         Self {
+            id: None,
+            debug_selector: None,
             columns,
             featured: None,
             rows: Vec::new(),
         }
+    }
+
+    /// Gives rendered plans and values a stable owner for diagnostics and tests.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Supplies stable diagnostic selectors for this comparison and its cells.
+    pub fn debug_selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.debug_selector = Some(selector.into());
+        self
     }
 
     /// Tints column `ix`, such as the plan you suggest.
@@ -84,6 +100,11 @@ impl RenderOnce for Comparison {
         let theme = cx.theme();
         let colors = &theme.colors;
         let (featured, last) = (self.featured, self.rows.len());
+        let id = self.id.unwrap_or_else(|| ElementId::from("comparison"));
+        let debug_selector = self
+            .debug_selector
+            .unwrap_or_else(|| SharedString::from("comparison"));
+        let root_id = id.clone();
         let columns = self.columns.len() as u16 + 1;
         let radius = theme.radius(Radius::Md);
         let cell = move |column: Option<usize>, row: usize| {
@@ -104,23 +125,37 @@ impl RenderOnce for Comparison {
                         .when(row == last, |cell| cell.rounded_b(radius))
                 })
         };
+        let header_selector = debug_selector.clone();
         let head = std::iter::once(cell(None, 0).into_any_element()).chain(
             self.columns.into_iter().enumerate().map(|(ix, title)| {
                 cell(Some(ix), 0)
+                    .id((id.clone(), format!("plan-{ix}")))
+                    .debug_selector({
+                        let selector = header_selector.clone();
+                        move || format!("{selector}-plan-{ix}")
+                    })
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.fg)
                     .child(title)
                     .into_any_element()
             }),
         );
+        let value_selector = debug_selector.clone();
         let body = self
             .rows
             .into_iter()
             .enumerate()
             .flat_map(|(ix, (name, cells))| {
                 let row = ix + 1;
+                let id = id.clone();
+                let selector = value_selector.clone();
                 std::iter::once(
                     cell(None, row)
+                        .id((id.clone(), format!("feature-{ix}")))
+                        .debug_selector({
+                            let selector = selector.clone();
+                            move || format!("{selector}-feature-{ix}")
+                        })
                         .text_color(colors.fg_muted)
                         .child(name)
                         .into_any_element(),
@@ -140,11 +175,20 @@ impl RenderOnce for Comparison {
                                 .color(colors.fg_subtle)
                                 .into_any_element(),
                         };
-                        cell(Some(column), row).child(body).into_any_element()
+                        cell(Some(column), row)
+                            .id((id.clone(), format!("value-{ix}-{column}")))
+                            .debug_selector({
+                                let selector = selector.clone();
+                                move || format!("{selector}-value-{ix}-{column}")
+                            })
+                            .child(body)
+                            .into_any_element()
                     },
                 ))
             });
         div()
+            .id((root_id, "comparison"))
+            .debug_selector(move || format!("{debug_selector}-root"))
             .grid()
             .grid_cols(columns)
             .text_size(theme.text_size(TextSize::Sm))

@@ -37,6 +37,7 @@ pub(super) fn aside(
     words: &'static str,
     link: &'static str,
     run: Run,
+    disabled: bool,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
@@ -48,7 +49,7 @@ pub(super) fn aside(
         .text_size(theme.text_size(TextSize::Sm))
         .text_color(theme.colors.fg_muted)
         .child(words)
-        .child(Link::new(id, link, move |_, window, cx| run(window, cx)))
+        .child(Link::new(id, link, move |_, window, cx| run(window, cx)).disabled(disabled))
 }
 
 /// What a sign-in hands its owner.
@@ -66,6 +67,7 @@ type OnLogin = Rc<dyn Fn(&Login, &mut Window, &mut App)>;
 pub struct LoginForm {
     id: ElementId,
     error: Option<SharedString>,
+    disabled: bool,
     busy: bool,
     on_submit: OnLogin,
     on_forgot: Option<Run>,
@@ -80,6 +82,7 @@ impl LoginForm {
         Self {
             id: id.into(),
             error: None,
+            disabled: false,
             busy: false,
             on_submit: Rc::new(on_submit),
             on_forgot: None,
@@ -90,6 +93,12 @@ impl LoginForm {
     /// Why the last try failed, shown above Sign in.
     pub fn error(mut self, error: impl Into<SharedString>) -> Self {
         self.error = Some(error.into());
+        self
+    }
+
+    /// Shows the form without allowing edits, actions, or focus.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -117,6 +126,12 @@ impl RenderOnce for LoginForm {
         let id = self.id;
         let email = field(&id, "email", "name@example.com", false, window, cx);
         let password = field(&id, "password", "Password", true, window, cx);
+        let disabled = self.disabled;
+        for field in [&email, &password] {
+            if field.read(cx).is_disabled() != disabled {
+                field.update(cx, |field, cx| field.set_disabled(disabled, cx));
+            }
+        }
         let remember = window.use_keyed_state((id.clone(), "remember"), cx, |_, _| false);
         let login = Login {
             email: email.read(cx).text().trim().to_string().into(),
@@ -124,7 +139,7 @@ impl RenderOnce for LoginForm {
             remember: *remember.read(cx),
         };
         let remembered = login.remember;
-        let ready = is_email(&login.email) && !login.password.is_empty() && !self.busy;
+        let ready = is_email(&login.email) && !login.password.is_empty() && !disabled && !self.busy;
         let on_submit = self.on_submit;
         let submit: Run = Rc::new(move |window, cx| {
             log::info!("login form: sign in");
@@ -158,6 +173,7 @@ impl RenderOnce for LoginForm {
                     .child(
                         Checkbox::new((id.clone(), "remember"), remembered)
                             .label("Keep me signed in")
+                            .disabled(disabled)
                             .on_change(move |on, _, cx| {
                                 remember.update(cx, |remember, cx| {
                                     *remember = on;
@@ -171,6 +187,8 @@ impl RenderOnce for LoginForm {
                             "Forgot password?",
                             move |_, window, cx| run(window, cx),
                         )
+                        .disabled(disabled)
+                        .into_any_element()
                     })),
             )
             .children(
@@ -182,12 +200,19 @@ impl RenderOnce for LoginForm {
                     .variant(ButtonVariant::Primary)
                     .full_width()
                     .loading(self.busy)
-                    .disabled(!ready)
+                    .disabled(disabled || !ready)
                     .on_click(move |_, window, cx| submit(window, cx)),
             )
-            .children(
-                self.on_sign_up
-                    .map(|run| aside((id.clone(), "sign-up"), "No account?", "Sign up", run, cx)),
-            )
+            .children(self.on_sign_up.map(|run| {
+                aside(
+                    (id.clone(), "sign-up"),
+                    "No account?",
+                    "Sign up",
+                    run,
+                    disabled,
+                    cx,
+                )
+                .into_any_element()
+            }))
     }
 }

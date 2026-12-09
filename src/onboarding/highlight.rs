@@ -22,6 +22,7 @@ pub struct FeatureHighlight {
     icon: IconName,
     title: SharedString,
     body: SharedString,
+    disabled: bool,
     on_try: Run,
     on_dismiss: Run,
 }
@@ -40,15 +41,23 @@ impl FeatureHighlight {
             icon,
             title: title.into(),
             body: body.into(),
+            disabled: false,
             on_try: Rc::new(on_try),
             on_dismiss: Rc::new(on_dismiss),
         }
+    }
+
+    /// Keeps the highlight visible while preventing its actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for FeatureHighlight {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let try_it = self.on_try;
         let dismiss = self.on_dismiss;
         let theme = cx.theme();
@@ -60,8 +69,10 @@ impl RenderOnce for FeatureHighlight {
             .mt_3()
             .child(
                 Button::new((id.clone(), "try"), "Try it")
+                    .debug_selector(|| "feature-highlight-try".into())
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| {
                         log::info!("feature highlight: try {title}");
                         try_it(window, cx)
@@ -69,8 +80,10 @@ impl RenderOnce for FeatureHighlight {
             )
             .child(
                 Button::new((id.clone(), "dismiss"), "Not now")
+                    .debug_selector(|| "feature-highlight-dismiss".into())
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| dismiss(window, cx)),
             );
         let words = div()

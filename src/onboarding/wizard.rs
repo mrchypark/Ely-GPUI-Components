@@ -31,6 +31,7 @@ pub struct OnboardingWizard {
     current: usize,
     content: Option<AnyElement>,
     ready: bool,
+    disabled: bool,
     on_step: OnStep,
     on_finish: Run,
     on_skip: Option<Run>,
@@ -56,6 +57,7 @@ impl OnboardingWizard {
             current,
             content: None,
             ready: true,
+            disabled: false,
             on_step: Rc::new(on_step),
             on_finish: Rc::new(on_finish),
             on_skip: None,
@@ -74,6 +76,12 @@ impl OnboardingWizard {
         self
     }
 
+    /// Keeps steps visible while preventing navigation, finish, and skip actions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Shows Skip for now.
     pub fn on_skip(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_skip = Some(Rc::new(handler));
@@ -84,6 +92,7 @@ impl OnboardingWizard {
 impl RenderOnce for OnboardingWizard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let on_step = self.on_step;
         let on_finish = self.on_finish;
         let theme = cx.theme();
@@ -99,8 +108,10 @@ impl RenderOnce for OnboardingWizard {
         };
         let skip = self.on_skip.map(|run| {
             Button::new((id.clone(), "skip"), "Skip for now")
+                .debug_selector(|| "onboarding-skip".into())
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     log::info!("onboarding wizard: skipped at step {current}");
                     run(window, cx)
@@ -153,6 +164,7 @@ impl RenderOnce for OnboardingWizard {
         )
         .headless()
         .ready(self.ready)
+        .disabled(disabled)
         .content(
             div()
                 .flex()

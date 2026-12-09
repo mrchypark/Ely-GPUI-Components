@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, App, ElementId, HighlightStyle, Hsla, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, StyledText, Window, div, prelude::*, pulsating_between,
+    RenderOnce, Role, SharedString, Styled, StyledText, Window, div, prelude::*, pulsating_between,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,6 +47,7 @@ pub struct Typewriter {
     id: ElementId,
     text: SharedString,
     per_second: f32,
+    duration: Option<Duration>,
 }
 
 impl Typewriter {
@@ -55,13 +56,23 @@ impl Typewriter {
             id: id.into(),
             text: text.into(),
             per_second: 32.0,
+            duration: None,
         }
     }
 
     /// Graphemes per second.
     pub fn speed(mut self, per_second: f32) -> Self {
-        assert!(per_second > 0.0, "typewriter speed must be positive");
+        assert!(
+            per_second.is_finite() && per_second > 0.0,
+            "typewriter speed must be finite and positive"
+        );
         self.per_second = per_second;
+        self
+    }
+
+    /// Total reveal duration.
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = Some(duration);
         self
     }
 }
@@ -69,9 +80,12 @@ impl Typewriter {
 impl RenderOnce for Typewriter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = self.text;
+        let spoken_text = text.clone();
         let spans = graphemes(&text);
         let count = spans.len();
-        let full = Duration::from_secs_f32(count as f32 / self.per_second);
+        let full = self
+            .duration
+            .unwrap_or_else(|| Duration::from_secs_f32(count as f32 / self.per_second));
         let reveal = motion::duration(full, cx);
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
@@ -91,20 +105,33 @@ impl RenderOnce for Typewriter {
                 )
                 .into_any_element()
         };
+        let line = if reveal.is_zero() {
+            div()
+                .debug_selector(|| "typewriter-line".into())
+                .child(text)
+                .into_any_element()
+        } else {
+            div()
+                .debug_selector(|| "typewriter-line".into())
+                .with_animation(
+                    ("typing", hasher.finish()),
+                    Animation::new(reveal),
+                    move |line, t| {
+                        let shown = ((count as f32 * t).ceil() as usize).min(count);
+                        let end = if shown == 0 { 0 } else { spans[shown - 1].end };
+                        line.child(SharedString::from(text[..end].to_string()))
+                    },
+                )
+                .into_any_element()
+        };
         div()
             .id(self.id)
+            .role(Role::Label)
+            .aria_label(spoken_text)
             .flex()
             .items_center()
             .gap_0p5()
-            .child(div().with_animation(
-                ("typing", hasher.finish()),
-                Animation::new(reveal),
-                move |line, t| {
-                    let shown = ((count as f32 * t).ceil() as usize).min(count);
-                    let end = if shown == 0 { 0 } else { spans[shown - 1].end };
-                    line.child(SharedString::from(text[..end].to_string()))
-                },
-            ))
+            .child(line)
             .child(caret)
     }
 }

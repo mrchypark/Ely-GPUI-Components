@@ -89,23 +89,7 @@ impl Combobox {
         self
     }
 
-    /// Up and down arrows step the value: `next` turns the text and a direction (1 up, -1
-    /// down) into the new value, which `on_change` gets as a pick does. While the list is
-    /// closed, the Up and Down keys step too. `None` leaves the field as it is.
-    ///
-    /// ```
-    /// use ely_core::forms::{Choice, Combobox, TextInput};
-    /// use gpui::{App, AppContext, SharedString, Window};
-    ///
-    /// fn size(window: &mut Window, cx: &mut App) -> Combobox {
-    ///     let state = cx.new(|cx| TextInput::new(window, cx));
-    ///     let sizes = ["10", "11", "12"].map(|size| Choice::new(size, size));
-    ///     Combobox::new("size", &state, sizes).free().steps(|text, by| {
-    ///         let size = text.trim().parse::<i32>().ok()? + i32::from(by);
-    ///         Some(SharedString::from(size.to_string()))
-    ///     })
-    /// }
-    /// ```
+    /// Up/down arrows and closed-list Up/Down keys step the value via `next` and pass the result to `on_change`.
     pub fn steps(mut self, next: impl Fn(&str, i8) -> Option<SharedString> + 'static) -> Self {
         self.steps = Some(Rc::new(next));
         self
@@ -173,6 +157,16 @@ impl RenderOnce for Combobox {
             }
         }
         let text = self.state.read(cx).text().to_string();
+        let preview = if !self.free
+            && !focused
+            && label
+                .as_ref()
+                .is_some_and(|label| label.as_ref() == text.as_str())
+        {
+            label.clone()
+        } else {
+            None
+        };
         let restore = (!self.free).then(|| label.clone().unwrap_or_default());
         typing.update(cx, |typing, _| {
             typing.restore = restore;
@@ -279,9 +273,18 @@ impl RenderOnce for Combobox {
                 .color(subtle)
                 .into_any_element(),
         };
+        let input = Input::new(&self.state).size(self.size).suffix(suffix);
+        let input = if let Some(preview) = preview {
+            input.unfocused_preview(preview)
+        } else {
+            input
+        };
         div()
             .id(self.id.clone())
             .relative()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .capture_action(move |_: &Up, window, cx| {
                 if open {
                     cx.stop_propagation();
@@ -334,7 +337,7 @@ impl RenderOnce for Combobox {
                             window.refresh();
                         }
                     })
-                    .child(Input::new(&self.state).size(self.size).suffix(suffix)),
+                    .child(input),
             )
             .child(measure_anchor(picker))
             .when(open, |field| {

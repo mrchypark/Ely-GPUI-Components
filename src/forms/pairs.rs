@@ -9,7 +9,7 @@ use super::{Input, InputEvent, TextInput, options::Run};
 use crate::{
     buttons::{Button, ButtonVariant, IconButton},
     primitives::IconName,
-    theme::ControlSize,
+    theme::{ActiveTheme, ControlSize},
 };
 
 type OnRows = Rc<dyn Fn(Vec<Vec<String>>, &mut Window, &mut App)>;
@@ -55,7 +55,7 @@ impl Rows {
                     input
                 });
                 let events = cx.subscribe_in(&field, window, |rows, _, event, window, cx| {
-                    if *event == InputEvent::Changed {
+                    if *event == InputEvent::Changed && !rows.control_disabled {
                         rows.report(window, cx);
                     }
                 });
@@ -161,28 +161,41 @@ impl RenderOnce for FieldArray {
             .enumerate()
             .map(|(ix, (row, disabled))| {
                 let (id, remove) = (id.clone(), self.on_remove.clone());
+                let disabled = disabled || control_disabled;
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w_full()
                     .flex()
-                    .items_center()
+                    .flex_wrap()
+                    .items_start()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(row))
                     .child(
-                        IconButton::new(("remove-row", ix), IconName::Minus)
-                            .debug_selector(move || format!("pairs-remove-{ix}"))
-                            .disabled(disabled || control_disabled)
-                            .size(ControlSize::Sm)
-                            .tooltip("Remove")
-                            .on_click(move |_, window, cx| {
-                                log::info!("field array {id:?}: removed row {ix}");
-                                if let Some(remove) = &remove {
-                                    remove(ix, window, cx);
-                                }
-                            }),
+                        div().flex_none().child(
+                            IconButton::new(("remove-row", ix), IconName::Minus)
+                                .debug_selector(move || format!("pairs-remove-{ix}"))
+                                .disabled(disabled)
+                                .size(ControlSize::Sm)
+                                .tooltip("Remove")
+                                .on_click(move |_, window, cx| {
+                                    if disabled {
+                                        return;
+                                    }
+                                    log::info!("field array {id:?}: removed row {ix}");
+                                    if let Some(remove) = &remove {
+                                        remove(ix, window, cx);
+                                    }
+                                }),
+                        ),
                     )
             });
-        let add = self.on_add;
+        let (add, disabled) = (self.on_add, self.disabled);
         div()
             .id(self.id)
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_2()
@@ -191,11 +204,14 @@ impl RenderOnce for FieldArray {
                 div().flex().child(
                     Button::new(("add-row", 0usize), self.add_label)
                         .debug_selector(|| "pairs-add".to_owned())
-                        .disabled(self.disabled)
+                        .disabled(disabled)
                         .size(ControlSize::Sm)
                         .variant(ButtonVariant::Ghost)
                         .icon(IconName::Plus)
                         .on_click(move |_, window, cx| {
+                            if disabled {
+                                return;
+                            }
                             log::info!("field array {id:?}: added a row");
                             if let Some(add) = &add {
                                 add(window, cx);
@@ -247,6 +263,7 @@ fn render_rows(id: &ElementId, state: Entity<Rows>, add: &'static str, cx: &App)
                 cx.notify();
             })
         });
+    let field_width = cx.theme().control_height(ControlSize::Md) * 4.0;
     state
         .read(cx)
         .rows
@@ -254,17 +271,17 @@ fn render_rows(id: &ElementId, state: Entity<Rows>, add: &'static str, cx: &App)
         .enumerate()
         .fold(array, |array, (ix, row)| {
             array.row_disabled(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(row.iter().enumerate().map(|(column, (field, _))| {
+                div().flex().flex_wrap().items_center().gap_2().children(
+                    row.iter().enumerate().map(|(column, (field, _))| {
                         div()
                             .flex_1()
+                            .flex_basis(field_width)
                             .min_w_0()
+                            .max_w_full()
                             .debug_selector(move || format!("pairs-field-{ix}-{column}"))
                             .child(Input::new(field).size(ControlSize::Sm))
-                    })),
+                    }),
+                ),
                 state.read(cx).disabled[ix],
             )
         })
@@ -364,6 +381,7 @@ pub struct ListInput {
     id: ElementId,
     seed: Vec<Vec<String>>,
     placeholder: SharedString,
+    disabled: bool,
     on_change: Option<OnRows>,
 }
 
@@ -373,12 +391,19 @@ impl ListInput {
             id: id.into(),
             seed: seed.into_iter().map(|item| vec![item]).collect(),
             placeholder: "Item".into(),
+            disabled: false,
             on_change: None,
         }
     }
 
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
+        self
+    }
+
+    /// Disable adding, editing, and removing entries.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -399,68 +424,29 @@ impl RenderOnce for ListInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let placeholders = [self.placeholder.clone()];
         let state = rows_state(&self.id, &self.seed, &placeholders, window, cx);
-        state.update(cx, |rows, _| rows.on_change = self.on_change.clone());
+        let mut newly_disabled = Vec::new();
+        state.update(cx, |rows, cx| {
+            rows.on_change = self.on_change.clone();
+            rows.control_disabled = self.disabled;
+            for (ix, row) in rows.rows.iter().enumerate() {
+                rows.disabled[ix] = self.disabled;
+                for (field, _) in row {
+                    if field.read(cx).is_disabled() != self.disabled {
+                        field.update(cx, |field, cx| field.set_disabled(self.disabled, cx));
+                        if self.disabled {
+                            newly_disabled.push(field.read(cx).focus().clone());
+                        }
+                    }
+                }
+            }
+        });
+        if newly_disabled.iter().any(|focus| focus.is_focused(window)) {
+            window.blur(cx);
+        }
         render_rows(&self.id, state, "Add item", cx)
     }
 }
 
 #[cfg(all(test, feature = "test-support"))]
-mod tests {
-    use gpui::{
-        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext,
-        Window, div, px,
-    };
-
-    use super::KeyValueInput;
-
-    struct Pairs;
-
-    impl Render for Pairs {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().child(KeyValueInput::new(
-                "pairs-timing",
-                [("FIRST".to_string(), "1".to_string())],
-            ))
-        }
-    }
-
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    fn added_pair_focus_waits_for_its_layout(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::theme::Theme::init(cx);
-            crate::forms::bind_keys(cx);
-        });
-        let (_, cx) = cx.add_window_view(|_, _| Pairs);
-        cx.run_until_parked();
-        let add = cx.debug_bounds("pairs-add").expect("Add pair");
-        cx.simulate_click(add.center(), Modifiers::none());
-        cx.run_until_parked();
-
-        assert_eq!(
-            cx.update(|window, cx| window.focused(cx)),
-            None,
-            "the new pair must render before focus opens the keyboard"
-        );
-        draw(cx);
-        let field = cx
-            .debug_bounds("pairs-field-1-0")
-            .expect("the new pair painted");
-        assert!(field.size.height > px(0.));
-        cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-        });
-        draw(cx);
-        assert!(
-            cx.update(|window, cx| window.focused(cx)).is_some(),
-            "the rendered new pair keeps autofocus"
-        );
-    }
-}
+#[path = "pairs_tests.rs"]
+mod tests;

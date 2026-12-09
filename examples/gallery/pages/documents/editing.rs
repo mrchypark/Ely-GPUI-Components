@@ -40,7 +40,7 @@ fn markdown(
 }
 
 /// Draws `graph LR; a --> b --> c` as boxes in a row, as a host's renderer would.
-fn draw(source: &str) -> Result<String, String> {
+fn draw(source: &str, _: &App) -> Result<String, String> {
     let (head, body) = source
         .split_once(';')
         .ok_or("start with `graph LR;` then name the steps")?;

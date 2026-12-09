@@ -46,6 +46,7 @@ pub struct QuoteReply {
     author: SharedString,
     text: SharedString,
     on_remove: Option<Run>,
+    disabled: bool,
 }
 
 impl QuoteReply {
@@ -59,11 +60,17 @@ impl QuoteReply {
             author: author.into(),
             text: text.into(),
             on_remove: None,
+            disabled: false,
         }
     }
 
     pub fn on_remove(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_remove = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -106,6 +113,7 @@ impl RenderOnce for QuoteReply {
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .tooltip("Remove quote")
+                    .disabled(self.disabled)
                     .on_click(move |_, window, cx| remove(window, cx))
             }))
     }
@@ -311,6 +319,7 @@ pub struct BranchNavigator {
     current: Option<usize>,
     total: usize,
     on_change: Pick,
+    disabled: bool,
 }
 
 impl BranchNavigator {
@@ -328,7 +337,14 @@ impl BranchNavigator {
             current: (current < total).then_some(current),
             total,
             on_change: Rc::new(on_change),
+            disabled: false,
         }
+    }
+
+    /// Shows the current version without permitting branch navigation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
@@ -342,8 +358,8 @@ impl RenderOnce for BranchNavigator {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip(tip)
-                .disabled(to.is_none())
-                .when_some(to, |button, to| {
+                .disabled(self.disabled || to.is_none())
+                .when_some((!self.disabled).then_some(to).flatten(), |button, to| {
                     button.on_click(move |_, window, cx| {
                         log::info!("branch navigator: version {to}");
                         change(to, window, cx)

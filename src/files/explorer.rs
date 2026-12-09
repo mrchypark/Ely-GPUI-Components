@@ -12,7 +12,6 @@ use crate::{
     lists::{DirEntry, DirectoryListing, OnClimb, listed, path_bar},
     primitives::IconName,
     theme::{ActiveTheme, ControlSize, TextSize},
-    typography::Ellipsis,
 };
 
 pub(super) type OnPath = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
@@ -45,6 +44,7 @@ pub struct FileExplorer {
     on_navigate: Option<OnPath>,
     on_select: Option<OnValue>,
     on_open: Option<OnEntry>,
+    disabled: bool,
 }
 
 impl FileExplorer {
@@ -81,17 +81,18 @@ impl FileExplorer {
             on_navigate: None,
             on_select: None,
             on_open: None,
+            disabled: false,
         }
     }
 
-    /// The entry picked in the folder shown, by name.
-    pub fn selected(mut self, name: impl Into<SharedString>) -> Self {
-        let name = name.into();
+    /// The entry picked in the folder shown, by caller key.
+    pub fn selected(mut self, key: impl Into<SharedString>) -> Self {
+        let key = key.into();
         let here = self.levels.last().expect("a listed folder");
-        if !here.iter().any(|entry| *entry.name() == name) {
-            log::error!("file explorer: no entry {name}; none selected");
+        if !here.iter().any(|entry| *entry.key() == key) {
+            log::error!("file explorer: no entry {key}; none selected");
         }
-        self.selected = Some(name);
+        self.selected = Some(key);
         self
     }
 
@@ -109,7 +110,7 @@ impl FileExplorer {
         self
     }
 
-    /// Gets the name of the entry picked.
+    /// Gets the caller key of the entry picked.
     pub fn on_select(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -123,15 +124,25 @@ impl FileExplorer {
         self.on_open = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps the current folder readable while stopping explorer interaction.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for FileExplorer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let path: Rc<[SharedString]> = self.path.into();
         let go: OnPath = {
             let (id, on_navigate) = (id.clone(), self.on_navigate);
             Rc::new(move |to, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("file explorer {id:?}: go to {}", to.join("/"));
                 if let Some(on_navigate) = &on_navigate {
                     on_navigate(to, window, cx);
@@ -145,6 +156,9 @@ impl RenderOnce for FileExplorer {
         let open: OnEntry = {
             let (id, go, path, on_open) = (id.clone(), go.clone(), path.clone(), self.on_open);
             Rc::new(move |entry, window, cx| {
+                if disabled {
+                    return;
+                }
                 if entry.is_folder() {
                     let inside: Vec<SharedString> =
                         path.iter().cloned().chain([entry.name().clone()]).collect();
@@ -159,6 +173,9 @@ impl RenderOnce for FileExplorer {
         let select: OnValue = {
             let (id, on_select) = (id.clone(), self.on_select);
             Rc::new(move |name, window, cx| {
+                if disabled {
+                    return;
+                }
                 log::info!("file explorer {id:?}: picked {name}");
                 if let Some(on_select) = &on_select {
                     on_select(name, window, cx);
@@ -180,42 +197,51 @@ impl RenderOnce for FileExplorer {
             .iter()
             .fold(
                 SegmentedControl::new((id.clone(), "view"), key).size(ControlSize::Sm),
-                |switch, (_, key, label, icon)| switch.segment(*key, *label, Some(*icon)),
+                |switch, (_, key, label, _icon)| switch.segment(*key, *label, None),
             )
+            .disabled(disabled)
             .on_change(move |key, window, cx| {
                 let view = VIEWS
                     .iter()
                     .find(|each| each.1 == key.as_ref())
                     .expect("a listed view")
                     .0;
-                if let Some(on_view) = &on_view {
+                if !disabled && let Some(on_view) = &on_view {
                     on_view(view, window, cx);
                 }
             });
         let header = div()
+            .debug_selector(|| "file-explorer-header".into())
+            .w_full()
+            .min_w_0()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
+            .flex_col()
             .gap_2()
             .child(
                 div()
-                    .flex_1()
-                    .min_w(theme.label_width())
+                    .debug_selector(|| "file-explorer-meta".into())
+                    .w_full()
+                    .min_w_0()
                     .flex()
+                    .flex_wrap()
                     .items_baseline()
                     .gap_2()
                     .child(
                         div()
+                            .debug_selector(|| "file-explorer-title".into())
+                            .flex_1()
                             .min_w_0()
+                            .whitespace_normal()
                             .text_size(theme.text_size(TextSize::Md))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.fg)
-                            .child(Ellipsis::new(path[path.len() - 1].clone())),
+                            .child(path[path.len() - 1].clone()),
                     )
                     .child(
                         div()
+                            .debug_selector(|| "file-explorer-count".into())
                             .flex_none()
+                            .whitespace_normal()
                             .text_size(theme.text_size(TextSize::Sm))
                             .text_color(colors.fg_muted)
                             .child(match count {
@@ -224,10 +250,17 @@ impl RenderOnce for FileExplorer {
                             }),
                     ),
             )
-            .child(div().flex_none().child(switch));
+            .child(
+                div()
+                    .debug_selector(|| "file-explorer-view-switch".into())
+                    .w_full()
+                    .min_w_0()
+                    .child(switch),
+            );
         let body = match self.view {
             FileView::List => {
                 let listing = DirectoryListing::new((id.clone(), "list"), path.to_vec(), here)
+                    .disabled(disabled)
                     .on_select(move |name, window, cx| select(name, window, cx))
                     .on_open(move |entry, window, cx| open(entry, window, cx))
                     .on_climb(move |level, window, cx| climb(level, window, cx));
@@ -239,6 +272,7 @@ impl RenderOnce for FileExplorer {
             }
             FileView::Icons => {
                 let grid = FileGrid::new((id.clone(), "icons"), listed(here))
+                    .disabled(disabled)
                     .on_select(move |name, window, cx| select(name, window, cx))
                     .on_open(move |entry, window, cx| open(entry, window, cx));
                 let grid = match self.selected {
@@ -249,7 +283,7 @@ impl RenderOnce for FileExplorer {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(path_bar((id.clone(), "path"), &path, Some(climb)))
+                    .child(path_bar((id.clone(), "path"), &path, Some(climb), disabled))
                     .child(grid)
                     .into_any_element()
             }
@@ -261,12 +295,13 @@ impl RenderOnce for FileExplorer {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(path_bar((id.clone(), "path"), &path, Some(climb)))
+                    .child(path_bar((id.clone(), "path"), &path, Some(climb), disabled))
                     .child(columns(
                         (id.clone(), "columns").into(),
                         path.clone(),
                         levels,
                         self.selected,
+                        disabled,
                         (go, select, open),
                         window,
                         cx,

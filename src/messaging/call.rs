@@ -18,11 +18,12 @@ use crate::{
     typography::Ellipsis,
 };
 
-fn leave(id: &ElementId, owner: &'static str, run: Run) -> Button {
+fn leave(id: &ElementId, owner: &'static str, run: Run, disabled: bool) -> Button {
     Button::new((id.clone(), "leave"), "Leave")
         .icon(IconName::PhoneOff)
         .variant(ButtonVariant::Danger)
         .size(ControlSize::Sm)
+        .disabled(disabled)
         .on_click(move |_, window, cx| {
             log::info!("{owner}: leave");
             run(window, cx)
@@ -37,6 +38,7 @@ pub struct CallControls {
     camera: Option<(bool, OnFlag)>,
     share: Option<(bool, OnFlag)>,
     on_leave: Option<Run>,
+    disabled: bool,
 }
 
 impl CallControls {
@@ -47,6 +49,7 @@ impl CallControls {
             camera: None,
             share: None,
             on_leave: None,
+            disabled: false,
         }
     }
 
@@ -84,6 +87,11 @@ impl CallControls {
         self.on_leave = Some(Rc::new(handler));
         self
     }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for CallControls {
@@ -91,8 +99,11 @@ impl RenderOnce for CallControls {
         let theme = cx.theme();
         let colors = &theme.colors;
         let id = self.id.clone();
+        let disabled = self.disabled;
         let toggle = |key, icons, tip, set: Option<(bool, OnFlag)>| {
-            set.map(|set| device_toggle("call controls", &id, key, icons, tip, set))
+            set.map(|set| {
+                device_toggle("call controls", &id, key, icons, tip, set).disabled(disabled)
+            })
         };
         let toggles = [
             toggle(
@@ -115,7 +126,9 @@ impl RenderOnce for CallControls {
             ),
         ];
         let some = toggles.iter().any(Option::is_some);
-        let leave = self.on_leave.map(|run| leave(&id, "call controls", run));
+        let leave = self
+            .on_leave
+            .map(|run| leave(&id, "call controls", run, disabled));
         div()
             .flex_none()
             .flex()
@@ -253,7 +266,10 @@ impl RenderOnce for VoiceCallBar {
                     .gap_2()
                     .children(people)
                     .children(mic)
-                    .children(self.on_leave.map(|run| leave(&id, "voice call", run))),
+                    .children(
+                        self.on_leave
+                            .map(|run| leave(&id, "voice call", run, false)),
+                    ),
             )
     }
 }

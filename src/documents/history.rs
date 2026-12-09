@@ -136,6 +136,7 @@ pub struct VersionHistory {
     selected: usize,
     on_select: Option<Pick>,
     on_restore: Option<Pick>,
+    disabled: bool,
 }
 
 impl VersionHistory {
@@ -162,6 +163,7 @@ impl VersionHistory {
             selected,
             on_select: None,
             on_restore: None,
+            disabled: false,
         }
     }
 
@@ -174,10 +176,17 @@ impl VersionHistory {
         self.on_restore = Some(Rc::new(handler));
         self
     }
+
+    /// Keeps versions readable while preventing view, selection, and restore changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for VersionHistory {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
         let changes = window.use_keyed_state((self.id.clone(), "changes"), cx, |_, _| false);
         let showing_changes = *changes.read(cx);
         let theme = cx.theme();
@@ -185,7 +194,7 @@ impl RenderOnce for VersionHistory {
         let version = self.versions.get(self.selected);
         let before = version.and_then(|_| self.versions.get(self.selected + 1));
         let list = self.versions.iter().enumerate().map(|(ix, version)| {
-            let pick = self.on_select.clone();
+            let pick = self.on_select.clone().filter(|_| !disabled);
             let lit = ix == self.selected;
             div()
                 .id((self.id.clone(), format!("version-{ix}")))
@@ -235,6 +244,7 @@ impl RenderOnce for VersionHistory {
             if showing_changes { "changes" } else { "read" },
         )
         .size(ControlSize::Sm)
+        .disabled(disabled)
         .segment("read", "Read", None)
         .segment("changes", "Changes", None)
         .on_change({
@@ -255,6 +265,7 @@ impl RenderOnce for VersionHistory {
                 Button::new((self.id.clone(), "restore"), "Restore this version")
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| {
                         log::info!("version history: restore {at}");
                         restore(at, window, cx)

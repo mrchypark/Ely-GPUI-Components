@@ -1,14 +1,14 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Rems, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, prelude::*, transparent_black,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Rems, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, accesskit::Toggled, div, prelude::*, transparent_black,
 };
 
 use super::{Align, Column, Row, cell::draw, model::tint, table::View};
 use crate::{
-    forms::{CheckState, Editing, Input, check_mark},
+    forms::{A11yDisabled, CheckState, Editing, Input, check_mark},
     layout::on_axis,
     lists::Pick,
     primitives::Disclosure,
@@ -17,6 +17,7 @@ use crate::{
 
 pub(super) type Select = Rc<dyn Fn(usize, Pick, &mut Window, &mut App)>;
 pub(super) type Detail = Rc<dyn Fn(&SharedString, &mut Window, &mut App) -> AnyElement>;
+pub(super) type OnDetailChange = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 pub(super) type OnEdit =
     Rc<dyn Fn(&SharedString, &SharedString, &SharedString, &mut Window, &mut App)>;
 
@@ -38,6 +39,9 @@ pub(super) fn sideways(id: &ElementId, handle: &ScrollHandle) -> Stateful<Div> {
     on_axis(
         div()
             .id((id.clone(), "sideways"))
+            .debug_selector(|| "table-sideways".into())
+            .w_full()
+            .min_w_0()
             .overflow_x_scroll()
             .track_scroll(handle),
     )
@@ -71,6 +75,7 @@ pub(super) struct Body {
     pub selected: Option<Rc<Vec<SharedString>>>,
     pub select: Option<Select>,
     pub detail: Option<Detail>,
+    pub on_detail_change: Option<OnDetailChange>,
     pub open: Rc<HashSet<SharedString>>,
     pub editing: Option<(SharedString, SharedString)>,
     pub editor: Entity<Editing>,
@@ -79,6 +84,7 @@ pub(super) struct Body {
     pub height: Rems,
     pub lead: Rems,
     pub narrowest: Rems,
+    pub disabled: bool,
 }
 
 impl Body {
@@ -171,15 +177,7 @@ impl Body {
         } else {
             name.clone()
         };
-        row.cursor_pointer()
-            .on_click(move |_, _, cx| {
-                view.update(cx, |view, cx| {
-                    if !view.folded.remove(&name) {
-                        view.folded.insert(name.clone());
-                    }
-                    cx.notify();
-                })
-            })
+        let row = row
             .child(Disclosure::new(
                 (self.id.clone(), format!("fold-{title}")),
                 !folded,
@@ -190,7 +188,19 @@ impl Body {
                     .text_color(colors.fg)
                     .child(title),
             )
-            .child(div().text_color(colors.fg_subtle).child(count.to_string()))
+            .child(div().text_color(colors.fg_subtle).child(count.to_string()));
+        if self.disabled {
+            return row.into_any_element();
+        }
+        row.cursor_pointer()
+            .on_click(move |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    if !view.folded.remove(&name) {
+                        view.folded.insert(name.clone());
+                    }
+                    cx.notify();
+                })
+            })
             .into_any_element()
     }
 
@@ -202,12 +212,18 @@ impl Body {
             .is_some_and(|selected| selected.contains(&key));
         let theme = cx.theme();
         let colors = &theme.colors;
-        let press = self.select.clone();
+        let press = self.select.clone().filter(|_| !self.disabled);
         let open = self.open.contains(&key);
         let named = key.clone();
+        let checkbox_label = self.rows[ix]
+            .cells
+            .first()
+            .map(|cell| format!("Select {}", cell.accessible_text()))
+            .unwrap_or_else(|| "Select row".to_string());
         div()
             .id((self.id.clone(), format!("row-{key}-{lead}")))
             .debug_selector(move || format!("table-row {named}"))
+            .role(Role::Row)
             .flex()
             .items_center()
             .min_w_full()
@@ -222,55 +238,100 @@ impl Body {
                     // A phone never hovers, so the press itself shows the row pressed.
                     .active(|style| style.bg(colors.hover))
             })
-            .when_some(self.select.clone().filter(|_| lead), |row, select| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .w(self.lead)
-                        .flex()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            .when(self.selected.is_some() && lead, |row| {
+                let check = div()
+                    .id((self.id.clone(), format!("select-{key}")))
+                    .debug_selector({
+                        let key = key.clone();
+                        move || format!("table-select-{key}")
+                    })
+                    .flex_none()
+                    .w(self.lead)
+                    .role(Role::CheckBox)
+                    .aria_label(checkbox_label)
+                    .aria_toggled(match on {
+                        true => Toggled::True,
+                        false => Toggled::False,
+                    })
+                    .flex()
+                    .justify_center()
+                    .child(check_mark(
+                        if on { CheckState::On } else { CheckState::Off },
+                        false,
+                        false,
+                        0,
+                        cx,
+                    ));
+                let check = check.when_some(
+                    self.select.clone().filter(|_| !self.disabled),
+                    |check, select| {
+                        check.cursor_pointer().on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             select(position, Pick::Toggle, window, cx);
                         })
-                        .child(check_mark(
-                            if on { CheckState::On } else { CheckState::Off },
-                            false,
-                            false,
-                            0,
-                            cx,
-                        )),
-                )
+                    },
+                );
+                row.child(if self.disabled {
+                    A11yDisabled::new(check).into_any_element()
+                } else {
+                    check.into_any_element()
+                })
             })
             .when(self.detail.is_some() && lead, |row| {
-                let (view, key, name) = (self.view.clone(), key.clone(), key.clone());
-                row.child(
-                    div()
-                        .flex_none()
-                        .w(self.lead)
-                        .when(theme.touch_mode, |cell| cell.h_full())
-                        .debug_selector({
-                            let key = key.clone();
-                            move || format!("table-expand {key}")
-                        })
-                        .flex()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let (view, key, name, on_detail_change) = (
+                    self.view.clone(),
+                    key.clone(),
+                    key.clone(),
+                    self.on_detail_change.clone(),
+                );
+                let detail_name = if key.is_empty() {
+                    self.rows[ix]
+                        .cells
+                        .first()
+                        .map(|cell| cell.accessible_text())
+                        .unwrap_or_else(|| "row".into())
+                } else {
+                    key.clone()
+                };
+                let debug_name = name.clone();
+                let control = div()
+                    .id((self.id.clone(), format!("expand-{name}")))
+                    .flex_none()
+                    .w(self.lead)
+                    .when(theme.touch_mode, |cell| cell.h_full())
+                    .debug_selector(move || format!("table-expand {debug_name}"))
+                    .role(Role::Button)
+                    .aria_label(format!("Expand details for {detail_name}"))
+                    .aria_expanded(open)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!self.disabled, |control| {
+                        control.cursor_pointer().on_click(move |_, window, cx| {
                             cx.stop_propagation();
+                            let opened = !view.read(cx).open.contains(&key);
                             view.update(cx, |view, cx| {
-                                if !view.open.remove(&key) {
+                                if opened {
                                     view.open.insert(key.clone());
+                                } else {
+                                    view.open.remove(&key);
                                 }
                                 cx.notify();
-                            })
+                            });
+                            if let Some(on_detail_change) = &on_detail_change {
+                                on_detail_change(&key, opened, window, cx);
+                            }
                         })
-                        .child(Disclosure::new(
-                            (self.id.clone(), format!("open-{name}")),
-                            open,
-                        )),
-                )
+                    })
+                    .child(Disclosure::new(
+                        (self.id.clone(), format!("open-{name}")),
+                        open,
+                    ));
+                row.child(if self.disabled {
+                    A11yDisabled::new(control).into_any_element()
+                } else {
+                    control.into_any_element()
+                })
             })
             .when_some(press, |row, press| {
                 row.cursor_pointer().on_click(move |event, window, cx| {
@@ -305,8 +366,11 @@ impl Body {
                 let at = column.key.clone();
                 move || format!("table-cell {key} {at}")
             })
+            .role(Role::Cell)
+            .aria_label(format!("{}: {}", column.title, cell.accessible_text()))
             .h_full()
             .flex()
+            .min_w_0()
             .items_center()
             .px_3()
             .border_x_1()
@@ -348,7 +412,7 @@ impl Body {
             )
             .when_some(tinted, |cell, bg| cell.bg(bg))
             .when(
-                column.editable && !editing && self.on_edit.is_some(),
+                !self.disabled && column.editable && !editing && self.on_edit.is_some(),
                 |frame| {
                     let (view, editor, on_edit) = (
                         self.view.clone(),

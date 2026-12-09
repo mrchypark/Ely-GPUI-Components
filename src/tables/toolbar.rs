@@ -29,6 +29,7 @@ pub struct TableToolbar {
     on_hidden: Option<OnHidden>,
     density: Option<(Density, OnDensity)>,
     on_export: Option<Run>,
+    disabled: bool,
 }
 
 impl TableToolbar {
@@ -43,6 +44,7 @@ impl TableToolbar {
             on_hidden: None,
             density: None,
             on_export: None,
+            disabled: false,
         }
     }
 
@@ -97,11 +99,23 @@ impl TableToolbar {
         self.on_export = Some(Rc::new(on_press));
         self
     }
+
+    /// Makes every visible toolbar control unavailable.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for TableToolbar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
+        if let Some(field) = &self.search
+            && field.read(cx).is_disabled() != disabled
+        {
+            field.update(cx, |field, cx| field.set_disabled(disabled, cx));
+        }
         let columns = self.on_hidden.map(|on_hidden| {
             let menu = self.columns.iter().fold(Menu::new(), |menu, (key, title)| {
                 let shown = !self.hidden.contains(key);
@@ -126,10 +140,19 @@ impl RenderOnce for TableToolbar {
                 Some(bounds) => menu.usable_bounds(bounds),
                 None => menu,
             };
-            DropdownMenu::new((id.clone(), "columns"), "Columns", menu)
-                .close_when_unusable()
-                .icon(IconName::Table)
-                .variant(ButtonVariant::Ghost)
+            if disabled {
+                Button::new((id.clone(), "columns"), "Columns")
+                    .icon(IconName::Table)
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(true)
+                    .into_any_element()
+            } else {
+                DropdownMenu::new((id.clone(), "columns"), "Columns", menu)
+                    .close_when_unusable()
+                    .icon(IconName::Table)
+                    .variant(ButtonVariant::Ghost)
+                    .into_any_element()
+            }
         });
         let density = self.density.map(|(now, on_density)| {
             let menu = [
@@ -149,10 +172,19 @@ impl RenderOnce for TableToolbar {
                 Some(bounds) => menu.usable_bounds(bounds),
                 None => menu,
             };
-            DropdownMenu::new((id.clone(), "density"), "Density", menu)
-                .close_when_unusable()
-                .icon(IconName::List)
-                .variant(ButtonVariant::Ghost)
+            if disabled {
+                Button::new((id.clone(), "density"), "Density")
+                    .icon(IconName::List)
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(true)
+                    .into_any_element()
+            } else {
+                DropdownMenu::new((id.clone(), "density"), "Density", menu)
+                    .close_when_unusable()
+                    .icon(IconName::List)
+                    .variant(ButtonVariant::Ghost)
+                    .into_any_element()
+            }
         });
         div()
             .flex()
@@ -174,6 +206,7 @@ impl RenderOnce for TableToolbar {
                     .icon(IconName::Filter)
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
+                    .disabled(disabled)
                     .on_click(move |_, window, cx| on_press(window, cx))
             }))
             .child(div().flex_1())
@@ -188,11 +221,16 @@ impl RenderOnce for TableToolbar {
                     .child(menu)
             }))
             .children(self.on_export.map(|on_export| {
-                Button::new((id.clone(), "export"), "Export")
-                    .icon(IconName::Download)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .on_click(move |_, window, cx| on_export(window, cx))
+                div()
+                    .debug_selector(|| "table-export-trigger".into())
+                    .child(
+                        Button::new((id.clone(), "export"), "Export")
+                            .icon(IconName::Download)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .disabled(disabled)
+                            .on_click(move |_, window, cx| on_export(window, cx)),
+                    )
             }))
     }
 }

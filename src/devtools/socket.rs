@@ -55,6 +55,7 @@ pub struct WebSocketConsole {
     now: Timestamp,
     on_send: OnText,
     on_toggle: Option<Run>,
+    disabled: Option<bool>,
 }
 
 impl WebSocketConsole {
@@ -77,7 +78,13 @@ impl WebSocketConsole {
             now,
             on_send: Rc::new(on_send),
             on_toggle: None,
+            disabled: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = Some(disabled);
+        self
     }
 
     /// Asked to connect while closed, or to disconnect while open.
@@ -143,6 +150,13 @@ fn message_row(message: &SocketMessage, now: Timestamp, ix: usize, cx: &App) -> 
 
 impl RenderOnce for WebSocketConsole {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled.unwrap_or(false);
+        if let Some(disabled) = self.disabled
+            && self.draft.read(cx).is_disabled() != disabled
+        {
+            self.draft
+                .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        }
         let theme = cx.theme();
         let (tone, words) = match self.state {
             SocketState::Closed => (Tone::Neutral, "Closed"),
@@ -153,7 +167,7 @@ impl RenderOnce for WebSocketConsole {
         let (messages, now) = (Rc::new(self.messages), self.now);
         let on_send = self.on_send;
         let draft = self.draft.clone();
-        let ready = open && !draft.read(cx).text().trim().is_empty();
+        let ready = !disabled && open && !draft.read(cx).text().trim().is_empty();
         let send = Rc::new(move |window: &mut Window, cx: &mut App| {
             let text = draft.read(cx).text().to_string();
             log::info!("websocket console: send {} bytes", text.len());
@@ -196,10 +210,12 @@ impl RenderOnce for WebSocketConsole {
                             },
                         )
                         .variant(ButtonVariant::Secondary)
-                        .disabled(self.state == SocketState::Opening)
-                        .on_click(move |_, window, cx| {
-                            log::info!("websocket console: connect or disconnect");
-                            on_toggle(window, cx);
+                        .disabled(disabled || self.state == SocketState::Opening)
+                        .when(!disabled, |button| {
+                            button.on_click(move |_, window, cx| {
+                                log::info!("websocket console: connect or disconnect");
+                                on_toggle(window, cx);
+                            })
                         })
                     })),
             )
@@ -225,11 +241,13 @@ impl RenderOnce for WebSocketConsole {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .capture_action(move |_: &crate::forms::Enter, window, cx| {
-                                if ready {
-                                    cx.stop_propagation();
-                                    entered(window, cx);
-                                }
+                            .when(!disabled, |field| {
+                                field.capture_action(move |_: &crate::forms::Enter, window, cx| {
+                                    if ready {
+                                        cx.stop_propagation();
+                                        entered(window, cx);
+                                    }
+                                })
                             })
                             .child(Input::new(&self.draft)),
                     )

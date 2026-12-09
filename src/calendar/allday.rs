@@ -26,6 +26,7 @@ pub struct AllDayRow {
     zone: Option<TimeZone>,
     gutters: usize,
     on_event: Option<OnValue>,
+    disabled: bool,
 }
 
 impl AllDayRow {
@@ -44,6 +45,7 @@ impl AllDayRow {
             zone: None,
             gutters: 1,
             on_event: None,
+            disabled: false,
         }
     }
 
@@ -65,6 +67,12 @@ impl AllDayRow {
     /// The hours' columns beside it, one per zone.
     pub(crate) fn gutters(mut self, gutters: usize) -> Self {
         self.gutters = gutters;
+        self
+    }
+
+    /// Shows whole-day events without allowing them to be opened.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -99,7 +107,8 @@ impl RenderOnce for AllDayRow {
                 event.clone(),
             )
             .zone(zone.clone())
-            .open(bar.before, bar.after);
+            .open(bar.before, bar.after)
+            .disabled(self.disabled);
             let chip = match self.on_event.clone() {
                 Some(on_event) => {
                     let key = event.key.clone();

@@ -29,6 +29,7 @@ pub struct CronEditor {
     state: Entity<TextInput>,
     now: Option<DateTime>,
     runs: usize,
+    disabled: bool,
 }
 
 impl CronEditor {
@@ -38,6 +39,7 @@ impl CronEditor {
             state: state.clone(),
             now: None,
             runs: 3,
+            disabled: false,
         }
     }
 
@@ -51,6 +53,12 @@ impl CronEditor {
     pub fn runs(mut self, count: usize) -> Self {
         assert!(count > 0, "list at least one run");
         self.runs = count;
+        self
+    }
+
+    /// Shows the rule and schedule without allowing text or preset changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -69,6 +77,10 @@ fn shown(at: DateTime, zone: Option<&TimeZone>) -> String {
 
 impl RenderOnce for CronEditor {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.state.read(cx).is_disabled() != self.disabled {
+            self.state
+                .update(cx, |input, cx| input.set_disabled(self.disabled, cx));
+        }
         let text = self.state.read(cx).text().trim().to_string();
         let rule = (!text.is_empty()).then(|| CronRule::parse(&text));
         let (now, zone) = match self.now {
@@ -85,6 +97,8 @@ impl RenderOnce for CronEditor {
             Button::new(("preset", ix), *label)
                 .variant(ButtonVariant::Outline)
                 .size(ControlSize::Sm)
+                .debug_selector(move || format!("cron-preset-{ix}"))
+                .disabled(self.disabled)
                 .on_click(move |_, _, cx| {
                     log::info!("cron editor: preset {preset}");
                     state.update(cx, |input, cx| input.set_text(*preset, cx));
@@ -111,10 +125,21 @@ impl RenderOnce for CronEditor {
         };
         div()
             .id(self.id)
+            .w_full()
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().flex_wrap().gap_2().children(presets))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(presets),
+            )
             .child(
                 div()
                     .font_family(theme.mono_family.clone())

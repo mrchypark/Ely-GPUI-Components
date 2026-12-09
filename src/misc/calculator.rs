@@ -209,21 +209,32 @@ fn typed(event: &KeyDownEvent, own: bool) -> Option<Key> {
 #[derive(IntoElement)]
 pub struct Calculator {
     id: ElementId,
+    disabled: bool,
 }
 
 impl Calculator {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into() }
+        Self {
+            id: id.into(),
+            disabled: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 
 impl RenderOnce for Calculator {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        let disabled = self.disabled;
         let tape = window.use_keyed_state((id.clone(), "tape"), cx, |_, _| Tape::default());
-        let focus = tab_stop((id.clone(), "focus").into(), true, window, cx);
+        let focus = tab_stop((id.clone(), "focus").into(), !disabled, window, cx);
         let theme = cx.theme();
         let colors = &theme.colors;
+        let touch = theme.touch_mode;
         let (above, main, failed) = {
             let tape = tape.read(cx);
             let main = match (&tape.problem, tape.entry.is_empty()) {
@@ -244,6 +255,7 @@ impl RenderOnce for Calculator {
                 .when(key == Key::Digit('0'), |cell| cell.col_span(2))
                 .child(
                     button
+                        .debug_selector(|| format!("key-{label}-button"))
                         .size(ControlSize::Lg)
                         .variant(match key {
                             Key::Equals => ButtonVariant::Primary,
@@ -252,34 +264,48 @@ impl RenderOnce for Calculator {
                             _ => ButtonVariant::Ghost,
                         })
                         .full_width()
-                        .on_click(move |_: &ClickEvent, _, cx| hit(&tape, key, cx)),
+                        .when(touch, |button| {
+                            button
+                                .horizontal_padding(gpui::rems(0.125).to_pixels(window.rem_size()))
+                        })
+                        .disabled(disabled)
+                        .on_click(move |_: &ClickEvent, _, cx| {
+                            if !disabled {
+                                hit(&tape, key, cx);
+                            }
+                        }),
                 )
         });
         div()
             .id(id.clone())
-            .track_focus(&focus)
-            .p_3()
+            .debug_selector(|| "calculator-body".into())
+            .when(!disabled, |calculator| calculator.track_focus(&focus))
+            .when(touch, |calculator| calculator.p_2())
+            .when(!touch, |calculator| calculator.p_3())
             .rounded(theme.radius(Radius::Lg))
             .border_1()
             .border_color(colors.border)
             .bg(colors.surface)
             .focus_ring(cx)
-            .on_mouse_down(MouseButton::Left, {
-                let focus = focus.clone();
-                move |_, window, cx| window.focus(&focus, cx)
-            })
-            .on_key_down({
-                let tape = tape.clone();
-                move |event, window, cx| {
-                    let Some(key) = typed(event, focus.is_focused(window)) else {
-                        return;
-                    };
-                    if key == Key::Clear && tape.read(cx).blank() {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    hit(&tape, key, cx);
-                }
+            .when(!disabled, |calculator| {
+                calculator
+                    .on_mouse_down(MouseButton::Left, {
+                        let focus = focus.clone();
+                        move |_, window, cx| window.focus(&focus, cx)
+                    })
+                    .on_key_down({
+                        let tape = tape.clone();
+                        move |event, window, cx| {
+                            let Some(key) = typed(event, focus.is_focused(window)) else {
+                                return;
+                            };
+                            if key == Key::Clear && tape.read(cx).blank() {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            hit(&tape, key, cx);
+                        }
+                    })
             })
             .child(
                 div()
@@ -299,7 +325,15 @@ impl RenderOnce for Calculator {
                             .child(main.clone()),
                     ),
             )
-            .child(div().grid().grid_cols(4).gap_2().children(keys))
+            .child(
+                div()
+                    .debug_selector(|| "calculator-keypad".into())
+                    .grid()
+                    .grid_cols(4)
+                    .when(touch, |keypad| keypad.gap_1())
+                    .when(!touch, |keypad| keypad.gap_2())
+                    .children(keys),
+            )
     }
 }
 

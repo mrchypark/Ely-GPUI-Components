@@ -8,19 +8,20 @@ pub(super) mod touch;
 
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, UniformListScrollHandle, Window, div, prelude::*, uniform_list,
+    ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, UniformListScrollHandle, Window,
+    accesskit::Toggled, div, prelude::*, uniform_list,
 };
 
 use super::{
     Cell, Column, FilterRule,
-    body::{Body, Detail, Line, OnEdit, Select, sideways, sized},
+    body::{Body, Detail, Line, OnDetailChange, OnEdit, Select, sideways, sized},
     header::header,
     model::{filtered, page, range},
     rules::{groups, kept, sorted_by},
 };
 use crate::{
-    forms::{CheckState, Editing, check_mark},
+    forms::{A11yDisabled, CheckState, Editing, check_mark},
     layout::{on_axis, seeded::use_seeded},
     lists::{Pick, picked},
     navigation::Pagination,
@@ -29,72 +30,12 @@ use crate::{
     typography::Caption,
 };
 
-/// One row: its key, which a selection names it by, and a cell for each column.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Row {
-    pub(crate) key: SharedString,
-    pub(crate) cells: Vec<Cell>,
-}
-
-impl Row {
-    pub fn new(key: impl Into<SharedString>, cells: impl IntoIterator<Item = Cell>) -> Self {
-        Self {
-            key: key.into(),
-            cells: cells.into_iter().collect(),
-        }
-    }
-}
-
-/// A table's own state: the page, a Shift range's start, the scrolls down and sideways, the header last scrolled into view, column widths, edges and order, opened rows, folded groups, and the cell being edited.
-#[derive(Default)]
-pub(crate) struct View {
-    pub column_target: Option<SharedString>,
-    pub column_controls: bool,
-    pub measured_widths: HashMap<SharedString, Pixels>,
-    pub touch_target: Option<(SharedString, SharedString)>,
-    pub page: usize,
-    pub anchor: usize,
-    pub scroll: UniformListScrollHandle,
-    pub sideways: ScrollHandle,
-    pub revealed: Option<SharedString>,
-    pub widths: HashMap<SharedString, Pixels>,
-    pub edges: HashMap<SharedString, Pixels>,
-    pub narrowest: Pixels,
-    pub order: Vec<SharedString>,
-    pub open: HashSet<SharedString>,
-    pub folded: HashSet<SharedString>,
-    pub editing: Option<(SharedString, SharedString)>,
-}
-
-pub(super) type OnSelect = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
-
-/// Rows under headers. A press on a header sorts, rising then falling then off; Shift adds it to the sort. A header drags to move its column and its edge drags to resize it. A query and filter rules keep rows; pages split long results, or a long table draws only the rows in view. Rows can gather into folding groups, open a detail, or edit a cell in place. With a selection, a box leads each row. Footers show figures; tinted columns show where each number sits.
-#[derive(IntoElement)]
-pub struct DataTable {
-    pub(super) id: ElementId,
-    pub(super) base: Div,
-    pub(super) columns: Vec<Column>,
-    pub(super) rows: Rc<Vec<Row>>,
-    pub(super) query: SharedString,
-    pub(super) filters: Vec<FilterRule>,
-    pub(super) any: bool,
-    pub(super) sorts: Vec<(SharedString, bool)>,
-    pub(super) hidden: Vec<SharedString>,
-    pub(super) page_size: Option<usize>,
-    pub(super) virtualized: bool,
-    pub(super) selected: Option<Vec<SharedString>>,
-    pub(super) on_select: Option<OnSelect>,
-    pub(super) detail: Option<Detail>,
-    pub(super) group_by: Option<SharedString>,
-    pub(super) on_edit: Option<OnEdit>,
-    pub(super) density: Density,
-}
-
-impl Styled for DataTable {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.base.style()
-    }
-}
+#[path = "table/grid.rs"]
+mod grid;
+#[path = "table/model.rs"]
+mod model;
+pub use model::{DataTable, Row};
+pub(super) use model::{OnSortRequest, View};
 
 impl RenderOnce for DataTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -107,6 +48,9 @@ impl RenderOnce for DataTable {
                 "row {} needs a cell per column",
                 row.key
             );
+        }
+        if let Some(cells) = &self.footer_cells {
+            assert_eq!(cells.len(), count, "footer needs a cell per column");
         }
         assert!(
             !(self.detail.is_some() && self.virtualized),
@@ -129,12 +73,24 @@ impl RenderOnce for DataTable {
         );
         let view: Entity<View> =
             window.use_keyed_state((id.clone(), "view"), cx, |_, _| View::default());
+        let paging = (
+            self.query.clone(),
+            self.filters.clone(),
+            self.any,
+            self.page_size,
+        );
+        view.update(cx, |view, _| {
+            if view.paging.as_ref() != Some(&paging) {
+                view.paging = Some(paging);
+                view.page = 0;
+            }
+        });
         let sorting = use_seeded((id.clone(), "sort"), self.sorts.clone(), window, cx);
         let editor = window.use_keyed_state((id.clone(), "editor"), cx, |_, _| Editing::default());
         let focuses: Vec<Option<FocusHandle>> = (self.columns.iter())
             .map(|column| {
                 let key = (id.clone(), format!("head-{}", column.key)).into();
-                column.sortable.then(|| tab_stop(key, true, window, cx))
+                (column.sortable && !self.disabled).then(|| tab_stop(key, true, window, cx))
             })
             .collect();
         let narrowest = cx.theme().label_width() * 0.5;
@@ -180,7 +136,7 @@ impl RenderOnce for DataTable {
             self.any,
         );
         if !sort.is_empty() {
-            order = sorted_by(&rows, order, &sort);
+            order = sorted_by(&rows, order, &sort, self.natural_text_sort);
         }
         let total = order.len();
         let (page_at, open, folded) = {
@@ -189,6 +145,9 @@ impl RenderOnce for DataTable {
         };
         let pages = self.page_size.map(|size| total.div_ceil(size).max(1));
         let page_at = pages.map_or(0, |pages| page_at.min(pages - 1));
+        if view.read(cx).page != page_at {
+            view.update(cx, |view, _| view.page = page_at);
+        }
         let opens = self.detail.is_some();
         let mut lines = Vec::new();
         let mut ordered: Vec<SharedString> = Vec::new();
@@ -233,8 +192,18 @@ impl RenderOnce for DataTable {
                 }
             }
         }
+        let visible: Rc<Vec<SharedString>> = Rc::new(
+            lines
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Row { ix, .. } => Some(rows[*ix].key.clone()),
+                    Line::Group { .. } | Line::Detail { .. } => None,
+                })
+                .collect(),
+        );
         let ordered = Rc::new(ordered);
         let selected = self.selected.map(Rc::new);
+        let disabled = self.disabled;
         let select: Option<Select> = selected.clone().map(|selected| {
             let (view, ordered, on_select, id) = (
                 view.clone(),
@@ -244,6 +213,9 @@ impl RenderOnce for DataTable {
             );
             Rc::new(
                 move |position: usize, how: Pick, window: &mut Window, cx: &mut App| {
+                    if disabled {
+                        return;
+                    }
                     let next = picked(&ordered, &selected, view.read(cx).anchor, position, how);
                     view.update(cx, |view, _| {
                         if how != Pick::Range {
@@ -260,12 +232,30 @@ impl RenderOnce for DataTable {
         let theme = cx.theme();
         let height =
             gpui::rems(theme.touch_minimum(theme.table_row(self.density).to_pixels(rem)) / rem);
+        let fitted = self.fit_content.then(|| {
+            super::cell::fit_widths(
+                &columns,
+                &rows,
+                self.footer_cells.as_deref().map(Vec::as_slice),
+                window,
+                cx,
+            )
+        });
         let widths: Rc<Vec<Option<Pixels>>> = Rc::new(
             columns
                 .iter()
-                .map(|column| view.read(cx).widths.get(&column.key).copied())
+                .enumerate()
+                .map(|(ix, column)| {
+                    view.read(cx)
+                        .widths
+                        .get(&column.key)
+                        .copied()
+                        .or_else(|| column.width.map(|width| width.to_pixels(rem)))
+                        .or_else(|| fitted.as_ref().map(|widths| widths[ix]))
+                })
                 .collect(),
         );
+        let on_sort_request = self.on_sort_request.clone();
         let mut body = Body {
             id: id.clone(),
             view: view.clone(),
@@ -276,10 +266,12 @@ impl RenderOnce for DataTable {
             selected: selected.clone(),
             select,
             detail: self.detail,
+            on_detail_change: self.on_detail_change,
             open: Rc::new(open),
             editing: view.read(cx).editing.clone(),
             editor,
             on_edit: self.on_edit,
+            disabled: self.disabled,
             ranges: Rc::new(
                 columns
                     .iter()
@@ -293,13 +285,16 @@ impl RenderOnce for DataTable {
             ),
             narrowest,
         };
-        let tools = touch::controls(&mut body, &shown_columns, window, cx);
-        let column_tools = columns::controls(&id, &view, &columns, &shown_columns, cx);
+        let tools = (!self.disabled)
+            .then(|| touch::controls(&mut body, &shown_columns, window, cx))
+            .flatten();
+        let column_tools =
+            columns::controls(&id, &view, &columns, &shown_columns, self.disabled, cx);
         let body = Rc::new(body);
         let all = selected.as_ref().map(|selected| {
-            match ordered.iter().filter(|key| selected.contains(key)).count() {
+            match visible.iter().filter(|key| selected.contains(key)).count() {
                 0 => CheckState::Off,
-                on if on == ordered.len() => CheckState::On,
+                on if on == visible.len() => CheckState::On,
                 _ => CheckState::Mixed,
             }
         });
@@ -319,37 +314,53 @@ impl RenderOnce for DataTable {
                 .border_color(theme.colors.border)
                 .when(lead, |row| {
                     row.when_some(all.zip(selected.clone()), |row, (state, selected)| {
-                        let (ordered, on_select) = (ordered.clone(), on_select.clone());
+                        let (visible, on_select) = (visible.clone(), on_select.clone());
                         row.child(
                             div()
                                 .id((id.clone(), "all"))
+                                .debug_selector(|| "table-select-all".into())
+                                .role(Role::CheckBox)
+                                .aria_label("Select all rows")
+                                .aria_toggled(match state {
+                                    CheckState::Off => Toggled::False,
+                                    CheckState::On => Toggled::True,
+                                    CheckState::Mixed => Toggled::Mixed,
+                                })
                                 .flex_none()
                                 .w(body.lead)
                                 .flex()
                                 .justify_center()
-                                .cursor_pointer()
-                                .on_click(move |_, window, cx| {
-                                    let next: Vec<SharedString> = if state == CheckState::On {
-                                        selected
-                                            .iter()
-                                            .filter(|key| !ordered.contains(key))
-                                            .cloned()
-                                            .collect()
-                                    } else {
-                                        let mut next = (*selected).clone();
-                                        next.extend(
-                                            ordered
+                                .when(!disabled, |box_| {
+                                    box_.cursor_pointer().on_click(move |_, window, cx| {
+                                        let next: Vec<SharedString> = if state == CheckState::On {
+                                            selected
                                                 .iter()
-                                                .filter(|key| !selected.contains(key))
-                                                .cloned(),
-                                        );
-                                        next
-                                    };
-                                    if let Some(on_select) = &on_select {
-                                        on_select(&next, window, cx);
-                                    }
+                                                .filter(|key| !visible.contains(key))
+                                                .cloned()
+                                                .collect()
+                                        } else {
+                                            let mut next = (*selected).clone();
+                                            next.extend(
+                                                visible
+                                                    .iter()
+                                                    .filter(|key| !selected.contains(key))
+                                                    .cloned(),
+                                            );
+                                            next
+                                        };
+                                        if let Some(on_select) = &on_select {
+                                            on_select(&next, window, cx);
+                                        }
+                                    })
                                 })
-                                .child(check_mark(state, false, false, 0, cx)),
+                                .child(check_mark(state, false, false, 0, cx))
+                                .map(|control| {
+                                    if disabled {
+                                        A11yDisabled::new(control).into_any_element()
+                                    } else {
+                                        control.into_any_element()
+                                    }
+                                }),
                         )
                     })
                     .when(body.detail.is_some(), |row| {
@@ -363,119 +374,93 @@ impl RenderOnce for DataTable {
                         &sorting,
                         &columns[*col],
                         focuses[*col].clone(),
+                        on_sort_request.clone(),
+                        self.disabled,
                         cx,
                     );
-                    match widths[*col] {
+                    let head = match widths[*col] {
                         Some(width) => head.w(width).flex_none(),
                         None => sized(head, &columns[*col], narrowest),
+                    };
+                    if disabled {
+                        A11yDisabled::new(head).into_any_element()
+                    } else {
+                        head.into_any_element()
                     }
                 }))
         };
-        let figures = |cols: &[usize], lead: bool, cx: &App| body.figures(&order, cols, lead, cx);
+        let footer_cells = self.footer_cells.clone();
+        let figures = |cols: &[usize], lead: bool, cx: &App| {
+            footer_cells
+                .as_deref()
+                .map(|cells| body.footer_cells(cells, cols, lead, cx))
+                .or_else(|| body.figures(&order, cols, lead, cx))
+        };
         let slide = view.read(cx).sideways.clone();
-        let part = |cols: &[usize], lead: bool, window: &mut Window, cx: &mut App| -> Div {
-            let lines: Vec<AnyElement> = (0..body.lines.len())
-                .map(|at| body.line(at, cols, lead, window, cx))
-                .collect();
-            div()
-                .flex()
-                .flex_col()
-                .child(heads(cols, lead, cx))
-                .children(lines)
-                .children(figures(cols, lead, cx))
-        };
-        let table: AnyElement = if total == 0 {
-            let theme = cx.theme();
-            let least = body.least(&shown_columns, true, rem);
-            sideways(&id, &slide)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w(least)
-                        .child(heads(&shown_columns, true, cx))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_center()
-                                .py_6()
-                                .text_size(theme.text_size(TextSize::Sm))
-                                .text_color(theme.colors.fg_subtle)
-                                .child("Nothing matches."),
-                        ),
-                )
-                .into_any_element()
-        } else if self.virtualized {
-            let (scroll, count, cols, drawn) = (
-                view.read(cx).scroll.clone(),
-                body.lines.len(),
-                shown_columns.clone(),
-                body.clone(),
-            );
-            let least = body.least(&shown_columns, true, rem);
-            sideways(&id, &slide)
-                .size_full()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .min_w(least)
-                        .child(heads(&shown_columns, true, cx))
-                        .child(on_axis(
-                            uniform_list((id.clone(), "rows"), count, move |range, window, cx| {
-                                range
-                                    .map(|at| drawn.line(at, &cols, true, window, cx))
-                                    .collect()
-                            })
-                            .track_scroll(&scroll)
-                            .flex_1()
-                            .min_h_0(),
-                        ))
-                        .children(figures(&shown_columns, true, cx)),
-                )
-                .into_any_element()
-        } else if pinned_any {
-            let (held, moving): (Vec<usize>, Vec<usize>) =
-                shown_columns.iter().partition(|col| columns[**col].pinned);
-            div()
-                .flex()
-                .child(part(&held, true, window, cx).flex_none())
-                .child(
-                    sideways(&id, &slide).flex_1().min_w_0().child(
-                        part(&moving, false, window, cx).min_w(body.least(&moving, false, rem)),
-                    ),
-                )
-                .into_any_element()
-        } else {
-            let least = body.least(&shown_columns, true, rem);
-            sideways(&id, &slide)
-                .child(part(&shown_columns, true, window, cx).min_w(least))
-                .into_any_element()
-        };
-        let pager = pages.filter(|pages| *pages > 1).map(|pages| {
+        let scroll = view.read(cx).scroll.clone();
+        let table = grid::table_grid(
+            &id,
+            &slide,
+            total,
+            self.virtualized,
+            pinned_any,
+            &columns,
+            &shown_columns,
+            body.clone(),
+            &scroll,
+            rem,
+            heads,
+            figures,
+            window,
+            cx,
+        );
+        let pager = pages.map(|pages| {
             let size = self.page_size.expect("pages come from a page size");
-            let (first, last) = (page_at * size + 1, ((page_at + 1) * size).min(total));
-            let (view, id) = (view.clone(), id.clone());
+            let status = match total {
+                0 => "0 rows".to_string(),
+                _ => {
+                    let (first, last) = (page_at * size + 1, ((page_at + 1) * size).min(total));
+                    format!("{first}–{last} of {total}")
+                }
+            };
+            let (view, id, on_page_change) =
+                (view.clone(), id.clone(), self.on_page_change.clone());
             div()
+                .debug_selector(|| "table-pager".into())
                 .flex()
+                .flex_wrap()
+                .min_w_0()
+                .max_w_full()
+                .gap_2()
                 .items_center()
                 .justify_between()
                 .pt_3()
-                .child(Caption::new(format!("{first}–{last} of {total}")))
                 .child(
-                    Pagination::new((id.clone(), "pages"), page_at + 1, pages).on_change(
-                        move |page, _, cx| {
+                    div()
+                        .id((id.clone(), "page-status"))
+                        .role(Role::Label)
+                        .aria_label(status.clone())
+                        .child(Caption::new(status)),
+                )
+                .child(
+                    Pagination::new((id.clone(), "pages"), page_at + 1, pages)
+                        .disabled(self.disabled)
+                        .on_change(move |page, window, cx| {
                             view.update(cx, |view, cx| {
                                 view.page = page - 1;
                                 log::info!("data table {id:?}: page {page}");
                                 cx.notify();
-                            })
-                        },
-                    ),
+                            });
+                            if let Some(on_page_change) = &on_page_change {
+                                on_page_change(page, size, window, cx);
+                            }
+                        }),
                 )
         });
         self.base
+            .id(id)
+            .role(Role::Table)
+            .aria_label("Data table")
             .flex()
             .flex_col()
             .children(column_tools)

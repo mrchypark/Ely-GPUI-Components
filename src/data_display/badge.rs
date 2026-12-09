@@ -282,6 +282,7 @@ pub struct Tag {
     icon: Option<IconName>,
     tone: Tone,
     on_remove: Option<OnRemove>,
+    rtl: bool,
 }
 
 impl Tag {
@@ -292,6 +293,7 @@ impl Tag {
             icon: None,
             tone: Tone::Neutral,
             on_remove: None,
+            rtl: false,
         }
     }
 
@@ -310,10 +312,16 @@ impl Tag {
         self.on_remove = Some(Rc::new(handler));
         self
     }
+
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
 }
 
 impl RenderOnce for Tag {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rtl = self.rtl;
         let theme = cx.theme();
         let colors = &theme.colors;
         let (fill, text) = match self.tone {
@@ -321,17 +329,28 @@ impl RenderOnce for Tag {
             other => other.colors(colors),
         };
         let (remove, named) = (self.id.clone(), self.id.clone());
+        let remove_selector = format!("tag-remove {}", self.id);
+        let remove_label = format!("Remove {}", self.label);
         div()
             .debug_selector(move || format!("tag {named}"))
             .flex()
+            .when(rtl, |tag| tag.flex_row_reverse().text_right())
             .flex_none()
             .max_w_full()
             .items_center()
             .gap_1()
-            .pl_2()
-            .when(self.on_remove.is_none(), |tag| tag.pr_2())
-            .when(self.on_remove.is_some(), |tag| tag.pr_1())
+            .when(rtl, |tag| tag.pr_2())
+            .when(!rtl, |tag| tag.pl_2())
+            .when(self.on_remove.is_none(), |tag| {
+                if rtl { tag.pl_2() } else { tag.pr_2() }
+            })
+            .when(self.on_remove.is_some(), |tag| {
+                if rtl { tag.pl_1() } else { tag.pr_1() }
+            })
             .h(theme.control_height(ControlSize::Sm))
+            .when(theme.touch_mode && self.on_remove.is_some(), |tag| {
+                tag.min_h(theme.touch_minimum(Pixels::ZERO))
+            })
             .rounded(theme.radius(Radius::Sm))
             .bg(fill)
             .text_size(theme.text_size(TextSize::Sm))
@@ -348,6 +367,13 @@ impl RenderOnce for Tag {
                 tag.child(
                     div()
                         .id(remove)
+                        .debug_selector(move || remove_selector)
+                        .role(gpui::Role::Button)
+                        .aria_label(remove_label)
+                        .map(|button| theme.touch_target(button))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .flex_none()
                         .rounded(theme.radius(Radius::Sm))
                         .cursor_pointer()
