@@ -378,6 +378,7 @@ mod touch_tests {
 
     fn send(cx: &mut VisualTestContext, phase: TouchPhase, at: gpui::Point<Pixels>) {
         cx.simulate_event(TouchEvent {
+            timestamp: None,
             id: TouchId(1),
             phase,
             position: at,

@@ -3,7 +3,7 @@ use crate::{primitives::FocusScope, theme::Theme};
 use gpui::{
     AnyWindowHandle, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton, ParentElement, Pixels, Render,
-    Styled, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    Styled, TaskExt as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 
 struct Blank;
@@ -70,18 +70,22 @@ fn fixture(
         keep_open: false,
         closes: 0,
     });
+    cx.update(|_, cx| {
+        for ix in 0..count {
+            WindowManager::open(
+                format!("Actual window {ix}"),
+                size(px(320.), px(400.)),
+                cx,
+                |_, cx| cx.new(|_| Blank),
+            )
+            .detach_and_log_err(cx);
+        }
+    });
+    settle(cx);
     let handles = cx.update(|_, cx| {
-        (0..count)
-            .map(|ix| {
-                WindowManager::open(
-                    format!("Actual window {ix}"),
-                    size(px(320.), px(400.)),
-                    cx,
-                    |_, cx| cx.new(|_| Blank),
-                )
-                .expect("managed test window")
-                .into()
-            })
+        WindowManager::windows(cx)
+            .into_iter()
+            .map(|(handle, _)| handle)
             .collect()
     });
     cx.simulate_resize(size(px(320.), px(500.)));

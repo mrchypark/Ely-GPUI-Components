@@ -9,7 +9,7 @@ use ely_gpui_component::{
 };
 use gpui::{
     App, AppContext, Context, IntoElement, ObjectFit, ParentElement, Render, SharedString, Styled,
-    Window, div, prelude::*, px, size,
+    Task, Window, div, prelude::*, px, size,
 };
 
 use super::chrome::window_frame;
@@ -42,15 +42,18 @@ fn splash() -> SplashScreen {
 }
 
 /// Opens a window and records it for scripts, or logs why it failed.
-fn opened<V: 'static>(
+pub(crate) fn opened<V: 'static>(
     key: &'static str,
-    result: anyhow::Result<gpui::WindowHandle<V>>,
+    task: Task<anyhow::Result<gpui::WindowHandle<V>>>,
     cx: &mut App,
 ) {
-    match result {
-        Ok(handle) => Opened::insert(key, handle.into(), cx),
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => {
+            cx.update(|cx| Opened::insert(key, handle.into(), cx));
+        }
         Err(error) => log::error!("gallery: {key} window failed: {error:#}"),
-    }
+    })
+    .detach();
 }
 
 fn trigger(

@@ -49,7 +49,7 @@ use anyhow::{Context as _, Result};
 use assets::GalleryAssets;
 use ely_gpui_component::theme::{Mode, Theme};
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SharedString, Task, TitlebarOptions,
     WindowBounds, WindowHandle, WindowOptions, actions, point, px, size,
 };
 
@@ -109,8 +109,10 @@ pub struct Start {
 }
 
 /// Sets Ely up and opens the gallery's window.
-fn launch(start: Start, cx: &mut App) -> Result<WindowHandle<shell::Gallery>> {
-    ely_gpui_component::init(cx)?;
+fn launch(start: Start, cx: &mut App) -> Task<Result<WindowHandle<shell::Gallery>>> {
+    if let Err(error) = ely_gpui_component::init(cx) {
+        return Task::ready(Err(error));
+    }
     #[cfg(debug_assertions)]
     ely_gpui_component::tooling::install_inspector(cx);
     pages::bind_keys(cx);
@@ -134,14 +136,17 @@ fn launch(start: Start, cx: &mut App) -> Result<WindowHandle<shell::Gallery>> {
         inactive_frame_interval: None,
         ..Default::default()
     };
-    let window = cx
-        .open_window(options, |window, cx| {
-            cx.new(|cx| shell::Gallery::new(start, window, cx))
-        })
-        .context("gallery window failed to open")?;
-    menu_actions(window, cx);
-    cx.activate(true);
-    Ok(window)
+    let opened = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| shell::Gallery::new(start, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let window = opened.await.context("gallery window failed to open")?;
+        cx.update(|cx| {
+            menu_actions(window, cx);
+            cx.activate(true);
+        });
+        Ok(window)
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -200,16 +205,19 @@ fn main() -> Result<()> {
     gpui_platform::application()
         .with_assets(GalleryAssets)
         .run(move |cx: &mut App| {
-            let window = match launch(start, cx) {
-                Ok(window) => window,
+            let opened = launch(start, cx);
+            cx.spawn(async move |cx| match opened.await {
+                Ok(window) => {
+                    if let Some(dir) = capture {
+                        cx.update(|cx| capture::run(window, dir, page, scripted, cx));
+                    }
+                }
                 Err(error) => {
                     log::error!("gallery: {error:#}");
-                    return cx.quit();
+                    cx.update(|cx| cx.quit());
                 }
-            };
-            if let Some(dir) = capture {
-                capture::run(window, dir, page, scripted, cx);
-            }
+            })
+            .detach();
         });
     Ok(())
 }

@@ -1,6 +1,7 @@
 use gpui::{
     AppContext as _, Context, FocusHandle, InteractiveElement, IntoElement, KeyUpEvent, Keystroke,
-    ParentElement, Render, TestAppContext, VisualTestContext, Window, div, prelude::*, px, size,
+    ParentElement, Render, TaskExt as _, TestAppContext, VisualTestContext, Window, div,
+    prelude::*, px, size,
 };
 
 use super::{WindowManager, WindowSwitcher};
@@ -78,7 +79,7 @@ fn the_switcher_switches_on_release_so_its_opener_stays_shut(cx: &mut TestAppCon
         WindowManager::open("Notes", size(px(320.0), px(240.0)), cx, |_, cx| {
             cx.new(|_| Blank)
         })
-        .expect("a managed window");
+        .detach_and_log_err(cx);
     });
     settle(cx);
     cx.update(|window, cx| window.focus_next(cx));

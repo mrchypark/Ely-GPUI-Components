@@ -5,8 +5,7 @@ cargo fmt --check
 cargo clippy --all-targets --features test-support -- -D warnings
 cargo test --lib --features test-support --quiet
 cargo test --test mobile-gallery --features test-support --quiet
-# Note: compat/kit is skipped in this mobile fork because upstream gpui-base initializes
-# TextInputConfiguration without gpui-mobile's keyboard_type and secure fields.
+cargo test --manifest-path compat/kit/Cargo.toml --quiet
 rustup target list --installed | grep -qx wasm32-unknown-unknown || {
   echo "the web lint needs wasm32: rustup target add wasm32-unknown-unknown" >&2
   exit 1

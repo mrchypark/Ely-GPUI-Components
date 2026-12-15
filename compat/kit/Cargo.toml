@@ -10,11 +10,14 @@ description = "Ely and the newest GPUI Kit in one app and one window."
 path = "src/lib.rs"
 
 [dev-dependencies]
+futures = "0.3"
 ely-gpui-component = { path = "../..", features = ["test-support"] }
-gpui-kit = { version = ">=0.9.1", features = ["gpui-fast", "test-support"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["assets", "component", "gpui-fast", "test-support"] }
 
 [workspace]
 
 [patch.crates-io]
-gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-mobile", rev = "7ad5c1027af8476299e3fc951fdb9f9b2c83a794" }
-gpui-pre-macos = { git = "https://github.com/mrchypark/gpui-mobile", rev = "7ad5c1027af8476299e3fc951fdb9f9b2c83a794" }
+
+gpui-base = { git = "https://github.com/mrchypark/gpui-kit", rev = "c682f4ccc82eacb41ac22e20103def613f56259a" }
+gpui-fast = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }
+gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }

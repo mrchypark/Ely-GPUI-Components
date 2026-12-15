@@ -1,6 +1,6 @@
 use gpui::{
     Animation, AnimationExt, App, AppContext, Bounds, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
+    SharedString, Styled, Task, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*,
     relative,
 };
 
@@ -84,7 +84,7 @@ impl AboutDialog {
     }
 
     /// Shows it in its own window; Escape closes it.
-    pub fn open(self, cx: &mut App) -> anyhow::Result<WindowHandle<Hosted<AboutDialog>>> {
+    pub fn open(self, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Hosted<AboutDialog>>>> {
         let size = cx.theme().about_window();
         open_hosted(format!("About {}", self.name), size, self, cx)
     }
@@ -181,7 +181,7 @@ impl SplashScreen {
     }
 
     /// Shows it borderless and centered. Close it with `window.remove_window()`.
-    pub fn open(self, cx: &mut App) -> anyhow::Result<WindowHandle<Hosted<SplashScreen>>> {
+    pub fn open(self, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Hosted<SplashScreen>>>> {
         let size = cx.theme().splash_window();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
@@ -191,13 +191,16 @@ impl SplashScreen {
             is_minimizable: false,
             ..Default::default()
         };
-        let handle = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             cx.new(|_| Hosted::new(self, focus))
-        })?;
-        log::info!("splash: shown");
-        Ok(handle)
+        });
+        cx.spawn(async move |_| {
+            let handle = opened.await?;
+            log::info!("splash: shown");
+            Ok(handle)
+        })
     }
 }
 

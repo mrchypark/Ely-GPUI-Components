@@ -53,6 +53,7 @@ fn touch(
     cx: &mut VisualTestContext,
 ) {
     cx.simulate_event(TouchEvent {
+        timestamp: None,
         id,
         phase,
         position: center,

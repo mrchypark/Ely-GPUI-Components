@@ -13,8 +13,8 @@ crate-type = ["staticlib"]
 [dependencies]
 anyhow = "1"
 ely-gpui-component = { path = "../..", default-features = false }
-gpui-mobile = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui = { package = "gpui-fast", version = "=0.1.14", default-features = false }
+gpui-mobile = { git = "https://github.com/mrchypark/gpui-mobile", rev = "1dc02b7ae5ef3f8d848b65b41953046491be9160" }
+gpui = { package = "gpui-fast", version = "=0.1.23", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "0.2"
 log = "0.4"
@@ -26,9 +26,5 @@ web-time = "1.1"
 
 # Cargo only honors these patches in the application workspace.
 [patch.crates-io]
-gpui-fast = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui-fast-wgpu = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui-pre = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui-pre-wgpu = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
-gpui-pre-macos = { git = "https://github.com/mrchypark/gpui-mobile", rev = "fb20b5f19b8a9bf99a028550e88ffc19f6c51dc1" }
+gpui-fast = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }
+gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }

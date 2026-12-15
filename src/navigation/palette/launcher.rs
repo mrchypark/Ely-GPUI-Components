@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
-use anyhow::Context as _;
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, div, point, size,
 };
 
@@ -27,14 +26,14 @@ impl QuickLauncher {
         search: impl Fn(&str) -> Vec<(SharedString, Vec<Choice>)> + 'static,
         on_open: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
         cx: &mut App,
-    ) -> anyhow::Result<WindowHandle<QuickLauncher>> {
+    ) -> Task<anyhow::Result<WindowHandle<QuickLauncher>>> {
         let theme = cx.theme();
         let (card, rem) = (theme.palette_size(), theme.base_rem());
         let card = size(card.width.to_pixels(rem), card.height.to_pixels(rem));
-        let area = cx
-            .primary_display()
-            .context("a launcher needs a display")?
-            .bounds();
+        let Some(display) = cx.primary_display() else {
+            return Task::ready(Err(anyhow::anyhow!("a launcher needs a display")));
+        };
+        let area = display.bounds();
         let origin = point(
             area.center().x - card.width / 2.0,
             area.top() + area.size.height / 5.0,
@@ -49,7 +48,7 @@ impl QuickLauncher {
             ..Default::default()
         };
         let (search, on_open): (Search, OnValue) = (Rc::new(search), Rc::new(on_open));
-        let handle = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             cx.new(|cx: &mut Context<QuickLauncher>| {
                 let away = cx.observe_window_activation(window, |_, window, _| {
                     if !window.is_window_active() {
@@ -64,9 +63,12 @@ impl QuickLauncher {
                     _away: away,
                 }
             })
-        })?;
-        log::info!("quick launcher: opened");
-        Ok(handle)
+        });
+        cx.spawn(async move |_| {
+            let handle = opened.await?;
+            log::info!("quick launcher: opened");
+            Ok(handle)
+        })
     }
 }
 

@@ -42,7 +42,8 @@ pub fn init(cx: &mut gpui::App) {
 
 use ely_gpui_component::layout::ViewportInsets;
 use gpui::{
-    App, Bounds, Context, Entity, IntoElement, Render, Window, WindowOptions, div, prelude::*, px,
+    App, Bounds, Context, Entity, IntoElement, Render, TaskExt as _, Window, WindowOptions, div,
+    prelude::*, px,
 };
 use gpui_mobile::mobile_events::{MobileEvent, WindowInsets, set_mobile_event_handler};
 use std::{
@@ -150,7 +151,7 @@ fn open_window(cx: &mut App) {
         cx,
     );
     init(cx);
-    cx.open_window(WindowOptions::default(), |window, cx| {
+    cx.open_window(WindowOptions::default(), move |window, cx| {
         let gallery = cx.new(|cx| {
             let mut gallery = MobileGallery::new(window, cx);
             gallery.select("charts", cx);
@@ -195,5 +196,5 @@ fn open_window(cx: &mut App) {
         })));
         host
     })
-    .expect("open gallery window");
+    .detach_and_log_err(cx);
 }
