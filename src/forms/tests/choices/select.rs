@@ -83,32 +83,32 @@ fn a_combobox_reopens_on_tap_after_selecting_an_option(cx: &mut TestAppContext) 
     });
     cx.simulate_resize(gpui::size(px(390.), px(844.)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    frames(cx);
     let input = cx.debug_bounds("input-root").unwrap().center();
     cx.simulate_click(input, Modifiers::none());
-    cx.run_until_parked();
+    frames(cx);
     let choice = cx.debug_bounds("option-row-option-1").expect("choice B");
     cx.simulate_click(choice.center(), Modifiers::none());
-    cx.run_until_parked();
+    frames(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.chosen.clone()),
         Some("b".into())
     );
     assert!(cx.debug_bounds("option-list").is_none());
     cx.simulate_click(input, Modifiers::none());
-    cx.run_until_parked();
+    frames(cx);
     assert!(
         cx.debug_bounds("option-list").is_some(),
         "a second tap reopens the choices"
     );
     cx.simulate_click(point(px(380.), px(200.)), Modifiers::none());
-    cx.run_until_parked();
+    frames(cx);
     assert!(
         cx.debug_bounds("option-list").is_none(),
         "outside tap dismisses the choices"
     );
     cx.simulate_click(input, Modifiers::none());
-    cx.run_until_parked();
+    frames(cx);
     assert!(
         cx.debug_bounds("option-list").is_some(),
         "the input can reopen the dismissed list"

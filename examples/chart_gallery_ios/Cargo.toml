@@ -13,7 +13,7 @@ crate-type = ["staticlib"]
 [dependencies]
 anyhow = "1"
 ely-gpui-component = { path = "../..", default-features = false }
-gpui-mobile = { git = "https://github.com/mrchypark/gpui-mobile", rev = "1dc02b7ae5ef3f8d848b65b41953046491be9160" }
+gpui-mobile = { git = "https://github.com/mrchypark/gpui-mobile", rev = "3013aed6d1ef2eb675db8c4c6147b8d9326d0e65" }
 gpui = { package = "gpui-fast", version = "=0.1.23", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "0.2"
@@ -26,5 +26,6 @@ web-time = "1.1"
 
 # Cargo only honors these patches in the application workspace.
 [patch.crates-io]
+wgpu-hal = { git = "https://github.com/mrchypark/gpui-mobile", rev = "9546799d26b605bab67684bfb460328e716c40d8" }
 gpui-fast = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }
 gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-fast", rev = "c625ef1aee383cf2078e9d9464ad0ef7cd6f1792" }
