@@ -174,6 +174,11 @@ impl super::MobileGallery {
                     if view.floating_keyboard.is_none() && keyboard <= px(0.) {
                         return;
                     }
+                    if ely_gpui_component::primitives::focused_in_takeover(window, cx)
+                        || !view.focus.contains_focused(window, cx)
+                    {
+                        return;
+                    }
                     let Some(bounds) =
                         ely_gpui_component::forms::focused_text_input_bounds(window, cx)
                     else {
@@ -181,11 +186,6 @@ impl super::MobileGallery {
                         return;
                     };
                     let (element, caret) = (Some(bounds), None);
-                    if ely_gpui_component::primitives::focused_in_takeover(window, cx)
-                        || !view.focus.contains_focused(window, cx)
-                    {
-                        return;
-                    }
                     if let (Some(floating_keyboard), Some(bounds)) =
                         (view.floating_keyboard, element.or(caret))
                     {

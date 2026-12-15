@@ -186,7 +186,7 @@ fn phone_generative_enhance_button_fits_the_actual_prompt_field(cx: &mut TestApp
             let content = cx.debug_bounds("gallery-content").unwrap();
             // Reselection clears Probes; unchanged Measure bounds do not emit again.
             let prompt = cx.debug_bounds("gallery-gen-prompt");
-            let target = cx.debug_bounds("prompt-enhancer-gen-prompt-enhance");
+            let target = cx.debug_bounds("prompt-enhancer-enhance");
             let probe = cx.update(|_, cx| Probes::get("gen-enhancer", cx));
             eprintln!(
                 "Generative width={width} reveal={reveal}: viewport={content:?} prompt={prompt:?} enhance={target:?} cached_probe={probe:?}"
@@ -197,7 +197,7 @@ fn phone_generative_enhance_button_fits_the_actual_prompt_field(cx: &mut TestApp
                 prompt.size.width >= content.size.width - px(2.),
                 "prompt probe shrank: {prompt:?} in {content:?}"
             );
-            let button = measured("prompt-enhancer-gen-prompt-enhance", prompt, cx);
+            let button = measured("prompt-enhancer-enhance", prompt, cx);
             assert!(
                 button.top() >= content.top() && button.bottom() <= content.bottom(),
                 "Enhance is vertically unreachable at {width}: {button:?} in {content:?}"

@@ -111,13 +111,13 @@ fn toolbar_action(from_right: usize, cx: &mut VisualTestContext) {
 }
 
 fn tab(name: &'static str, cx: &mut VisualTestContext) {
+    tap(visible("editor-compact-select", cx).center(), cx);
     let selector = if name == "build" {
-        "editor-close-build"
+        "option-row-option-1"
     } else {
-        "editor-close-shell"
+        "option-row-option-0"
     };
-    let close = visible(selector, cx);
-    click(point(close.left() - px(8.), close.center().y), cx);
+    click(visible(selector, cx).center(), cx);
 }
 
 #[gpui::test]
