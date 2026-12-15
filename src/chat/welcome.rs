@@ -61,7 +61,7 @@ impl RenderOnce for WelcomeScreen {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
-        let stack_heading = window.viewport_size().width < window.rem_size() * 30.;
+        let compact = window.viewport_size().width < window.rem_size() * 30.;
         let words = match self.name {
             Some(name) => format!("{}, {name}", greeting(self.hour)),
             None => greeting(self.hour).to_string(),
@@ -76,6 +76,7 @@ impl RenderOnce for WelcomeScreen {
             .flex_col()
             .items_center()
             .p_6()
+            .when(compact, |screen| screen.p(gpui::px(8.)))
             .child(div().flex_1())
             .child(
                 div()
@@ -87,6 +88,7 @@ impl RenderOnce for WelcomeScreen {
                     .flex()
                     .flex_col()
                     .gap_6()
+                    .when(compact, |content| content.gap(gpui::px(12.)))
                     .child(
                         div()
                             .w_full()
@@ -95,7 +97,9 @@ impl RenderOnce for WelcomeScreen {
                             .items_center()
                             .justify_center()
                             .gap_3()
-                            .when(stack_heading, |heading| heading.flex_col().gap_2())
+                            .when(compact, |heading| {
+                                heading.flex_col().gap(gpui::px(8.))
+                            })
                             .child(
                                 Icon::new(IconName::Sparkles)
                                     .size(IconSize::Lg)
@@ -109,6 +113,7 @@ impl RenderOnce for WelcomeScreen {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(colors.fg)
                                     .whitespace_normal()
+                                    .when(compact, |title| title.w_full())
                                     .child(words),
                             ),
                     )
@@ -164,6 +169,7 @@ impl RenderOnce for SuggestionChips {
             .when(!stack_chips, |chips| chips.flex_wrap())
             .justify_center()
             .gap_2()
+            .when(stack_chips, |chips| chips.gap(gpui::px(8.)))
             .children(
                 self.prompts
                     .into_iter()
@@ -291,7 +297,8 @@ impl RenderOnce for CapabilityCards {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors.clone();
-        let columns = if window.viewport_size().width < window.rem_size() * 48. {
+        let compact = window.viewport_size().width < window.rem_size() * 48.;
+        let columns = if compact {
             1
         } else {
             3
@@ -303,6 +310,7 @@ impl RenderOnce for CapabilityCards {
             .max_w_full()
             .grid_cols(columns)
             .gap_3()
+            .when(compact, |cards| cards.gap(gpui::px(8.)))
             .children(
                 self.cards
                     .into_iter()
@@ -315,6 +323,7 @@ impl RenderOnce for CapabilityCards {
                             .min_w_0()
                             .max_w_full()
                             .p_3()
+                            .when(compact, |card| card.p(gpui::px(8.)))
                             .rounded(theme.radius(Radius::Lg))
                             .border_1()
                             .border_color(colors.border)
@@ -333,6 +342,7 @@ impl RenderOnce for CapabilityCards {
                             .child(
                                 div()
                                     .mb_2()
+                                    .when(compact, |icon| icon.mb(gpui::px(8.)))
                                     .size(theme.avatar_size(AvatarSize::Sm))
                                     .flex()
                                     .items_center()

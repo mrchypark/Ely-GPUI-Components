@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::{
     Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, TextInputConfiguration,
-    UTF16Selection, Window,
+    SoftKeyboardPolicy, UTF16Selection, Window,
 };
 
 use super::{
@@ -34,7 +34,13 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> TextInputConfiguration {
-        self.input_configuration.clone()
+        let mut configuration = self.input_configuration.clone();
+        configuration.read_only = self.read_only;
+        configuration.secure = self.secure;
+        if self.read_only {
+            configuration.soft_keyboard = SoftKeyboardPolicy::Suppress;
+        }
+        configuration
     }
 
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {

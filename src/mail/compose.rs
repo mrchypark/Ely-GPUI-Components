@@ -243,6 +243,7 @@ impl RenderOnce for MailComposer {
                 .min_w_0()
                 .max_w_full()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
@@ -254,24 +255,27 @@ impl RenderOnce for MailComposer {
                         .child(label),
                 )
                 .child(
-                    div().flex_1().min_w_0().child(
-                        TagInput::new((self.id.clone(), label), tags)
-                            .placeholder("Add people")
-                            .check(is_email)
-                            .suggestions(choices.clone())
-                            .disabled(self.disabled)
-                            .on_change(move |next, _, cx| {
-                                log::info!("mail composer: {label} holds {}", next.len());
-                                owner.update(cx, |composing, cx| {
-                                    match field {
-                                        Field::To => composing.to = next,
-                                        Field::Cc => composing.cc = next,
-                                        Field::Bcc => composing.bcc = next,
-                                    }
-                                    cx.notify();
-                                })
-                            }),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_w(theme.control_height(ControlSize::Md) * 3.0)
+                        .child(
+                            TagInput::new((self.id.clone(), label), tags)
+                                .placeholder("Add people")
+                                .check(is_email)
+                                .suggestions(choices.clone())
+                                .disabled(self.disabled)
+                                .on_change(move |next, _, cx| {
+                                    log::info!("mail composer: {label} holds {}", next.len());
+                                    owner.update(cx, |composing, cx| {
+                                        match field {
+                                            Field::To => composing.to = next,
+                                            Field::Cc => composing.cc = next,
+                                            Field::Bcc => composing.bcc = next,
+                                        }
+                                        cx.notify();
+                                    })
+                                }),
+                        ),
                 )
         };
         let showing = state.clone();

@@ -300,9 +300,9 @@ impl RenderOnce for PinInput {
             .flex()
             .flex_wrap()
             .w(side.to_pixels(window.rem_size()) * length as f32
-                + gpui::rems(0.5).to_pixels(window.rem_size()) * length.saturating_sub(1) as f32)
+                + gpui::px(8.) * length.saturating_sub(1) as f32)
             .max_w_full()
-            .gap_2()
+            .gap(gpui::px(8.))
             .when(!disabled, |root| {
                 root.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     if window.default_prevented() {

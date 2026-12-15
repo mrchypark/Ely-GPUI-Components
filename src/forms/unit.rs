@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::NumberInput;
-use crate::theme::{ActiveTheme, Radius};
+use crate::theme::{ActiveTheme, ControlSize, Radius};
 
 type OnUnit = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
@@ -92,6 +92,7 @@ impl RenderOnce for UnitInput {
         };
         let on_unit = if self.disabled { None } else { self.on_unit };
         let hover = theme.colors.hover;
+        let min_field_width = theme.control_height(ControlSize::Md) * 3.0;
         let unit = div()
             .id((self.field.id.clone(), "unit"))
             .debug_selector(|| "unit-input-unit".into())
@@ -109,6 +110,14 @@ impl RenderOnce for UnitInput {
                 }
             })
             .child(self.unit);
-        self.field.suffix(unit)
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(min_field_width).child(self.field))
+            .child(unit)
     }
 }

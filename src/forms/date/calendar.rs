@@ -409,7 +409,7 @@ impl RenderOnce for Calendar {
             .flex_col()
             .gap_2()
             .w(width)
-            .when(theme.touch_mode, |calendar| calendar.max_w_full())
+            .max_w_full()
             .p_2()
             .rounded(theme.radius(Radius::Lg));
         if self.disabled {

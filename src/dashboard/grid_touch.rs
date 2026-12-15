@@ -109,6 +109,9 @@ pub(super) fn stacked(
             let key = tile.key.clone();
             Some(
                 div()
+                    .id((id.clone(), format!("tile-{}", tile.key)))
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(format!("Dashboard tile {key}")))
                     .debug_selector(move || format!("stacked-{key}"))
                     .h((sizes.row + sizes.gap) * tile.h as f32 - sizes.gap)
                     .child(card),

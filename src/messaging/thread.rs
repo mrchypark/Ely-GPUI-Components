@@ -87,9 +87,10 @@ impl MessageThread {
 }
 
 impl RenderOnce for MessageThread {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let compact = window.viewport_size().width < window.rem_size() * 20.;
         let one = i18n::text(cx, "messaging.reply_singular", &[]);
         let many = i18n::text(cx, "messaging.reply_plural", &[]);
         let count = format::plural(self.replies as u64, &one, &many);
@@ -107,6 +108,7 @@ impl RenderOnce for MessageThread {
             .gap_2()
             .px_1p5()
             .py_1()
+            .when(compact, |row| row.gap(gpui::px(8.)).px(gpui::px(8.)).py(gpui::px(4.)))
             .rounded(theme.radius(Radius::Md))
             .border_1()
             .border_color(gpui::transparent_black())
@@ -201,9 +203,10 @@ impl ParentElement for ThreadPanel {
 }
 
 impl RenderOnce for ThreadPanel {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let compact = window.viewport_size().width < window.rem_size() * 20.;
         let count = self.replies.len();
         let close_disabled = self.disabled;
         let close = self.on_close.map(|close| {
@@ -228,6 +231,7 @@ impl RenderOnce for ThreadPanel {
             .gap_2()
             .px_4()
             .py_2()
+            .when(compact, |head| head.gap(gpui::px(8.)).px(gpui::px(8.)).py(gpui::px(4.)))
             .border_b_1()
             .border_color(colors.border)
             .child(
@@ -261,6 +265,7 @@ impl RenderOnce for ThreadPanel {
                 .debug_selector(|| "thread-replies".into())
                 .px_3()
                 .py_1()
+                .when(compact, |rule| rule.px(gpui::px(8.)).py(gpui::px(4.)))
                 .child(Divider::horizontal().label(format::plural(count as u64, &one, &many)))
         });
         let body = on_axis(
@@ -282,6 +287,9 @@ impl RenderOnce for ThreadPanel {
                 .flex_col()
                 .gap_1()
                 .py_2()
+                .when(compact, |content| {
+                    content.gap(gpui::px(4.)).py(gpui::px(4.))
+                })
                 .child(self.root)
                 .children(rule)
                 .children(self.replies),
@@ -302,6 +310,7 @@ impl RenderOnce for ThreadPanel {
                     .w_full()
                     .min_w_0()
                     .p_3()
+                    .when(compact, |composer| composer.p(gpui::px(8.)))
                     .border_t_1()
                     .border_color(colors.border)
                     .child(composer)

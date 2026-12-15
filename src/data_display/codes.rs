@@ -109,6 +109,7 @@ impl RenderOnce for QrCode {
         let mut tile = div()
             .flex_none()
             .size(side)
+            .max_w_full()
             .rounded(theme.radius(Radius::Sm))
             .bg(paper);
         tile.style().refine(self.base.style());
@@ -196,6 +197,7 @@ impl RenderOnce for Barcode {
             .flex_none()
             .flex_col()
             .items_center()
+            .max_w_full()
             .gap_1()
             .px_4()
             .pt_3()
@@ -220,6 +222,7 @@ impl RenderOnce for Barcode {
                 },
             )
             .w(theme.barcode_module() * self.modules as f32)
+            .max_w_full()
             .h(theme.barcode_height()),
         )
         .child(

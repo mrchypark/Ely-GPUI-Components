@@ -296,9 +296,10 @@ impl RenderOnce for DirectoryListing {
                     .text_color(colors.fg_muted)
                     .when(touch, |cells| {
                         cells
-                            .flex_wrap()
-                            .items_center()
-                            .gap_x_3()
+                            .w_full()
+                            .max_w_full()
+                            .flex_col()
+                            .items_start()
                             .gap_y_1()
                             .min_w_0()
                     })
@@ -309,7 +310,7 @@ impl RenderOnce for DirectoryListing {
                             .min_w_0()
                             .when(!touch, |size| size.w(size_width).flex())
                             .when(touch, |size| {
-                                size.flex_none().max_w_full().whitespace_normal()
+                                size.w_full().max_w_full().whitespace_normal().text_left()
                             })
                             .justify_end()
                             .child(size),
@@ -320,7 +321,7 @@ impl RenderOnce for DirectoryListing {
                             .min_w_0()
                             .when(!touch, |date| date.w(date_width).flex())
                             .when(touch, |date| {
-                                date.flex_none().max_w_full().whitespace_normal()
+                                date.w_full().max_w_full().whitespace_normal().text_left()
                             })
                             .justify_end()
                             .child(modified.clone()),

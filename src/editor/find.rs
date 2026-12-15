@@ -219,6 +219,8 @@ impl RenderOnce for FindWidget {
         let row = || div().flex().items_center().gap_1();
         div()
             .w(theme.label_width() * 2.75)
+            .min_w_0()
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_1()

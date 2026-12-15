@@ -152,9 +152,10 @@ impl FieldArray {
 }
 
 impl RenderOnce for FieldArray {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let control_disabled = self.disabled;
+        let touch = cx.theme().touch_mode;
         let lines = self
             .rows
             .into_iter()
@@ -167,27 +168,35 @@ impl RenderOnce for FieldArray {
                     .min_w_0()
                     .max_w_full()
                     .flex()
-                    .flex_wrap()
+                    .when(!touch, |line| line.flex_wrap())
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(row))
+                    .when(touch, |line| line.gap(gpui::px(6.)))
                     .child(
-                        div().flex_none().child(
-                            IconButton::new(("remove-row", ix), IconName::Minus)
-                                .debug_selector(move || format!("pairs-remove-{ix}"))
-                                .disabled(disabled)
-                                .size(ControlSize::Sm)
-                                .tooltip("Remove")
-                                .on_click(move |_, window, cx| {
-                                    if disabled {
-                                        return;
-                                    }
-                                    log::info!("field array {id:?}: removed row {ix}");
-                                    if let Some(remove) = &remove {
-                                        remove(ix, window, cx);
-                                    }
-                                }),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(row),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(
+                                IconButton::new(("remove-row", ix), IconName::Minus)
+                                    .debug_selector(move || format!("pairs-remove-{ix}"))
+                                    .disabled(disabled)
+                                    .size(ControlSize::Sm)
+                                    .tooltip("Remove")
+                                    .on_click(move |_, window, cx| {
+                                        if disabled {
+                                            return;
+                                        }
+                                        log::info!("field array {id:?}: removed row {ix}");
+                                        if let Some(remove) = &remove {
+                                            remove(ix, window, cx);
+                                        }
+                                    }),
+                            ),
                     )
             });
         let (add, disabled) = (self.on_add, self.disabled);
@@ -264,6 +273,7 @@ fn render_rows(id: &ElementId, state: Entity<Rows>, add: &'static str, cx: &App)
             })
         });
     let field_width = cx.theme().control_height(ControlSize::Md) * 4.0;
+    let touch = cx.theme().touch_mode;
     state
         .read(cx)
         .rows
@@ -271,17 +281,22 @@ fn render_rows(id: &ElementId, state: Entity<Rows>, add: &'static str, cx: &App)
         .enumerate()
         .fold(array, |array, (ix, row)| {
             array.row_disabled(
-                div().flex().flex_wrap().items_center().gap_2().children(
-                    row.iter().enumerate().map(|(column, (field, _))| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .when(touch, |fields| fields.flex_col())
+                    .children(row.iter().enumerate().map(|(column, (field, _))| {
                         div()
                             .flex_1()
                             .flex_basis(field_width)
                             .min_w_0()
                             .max_w_full()
+                            .when(touch, |field| field.flex_none().w_full())
                             .debug_selector(move || format!("pairs-field-{ix}-{column}"))
                             .child(Input::new(field).size(ControlSize::Sm))
-                    }),
-                ),
+                    })),
                 state.read(cx).disabled[ix],
             )
         })

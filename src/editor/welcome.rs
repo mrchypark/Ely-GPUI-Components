@@ -284,7 +284,7 @@ impl RenderOnce for WelcomePage {
             .min_h_0()
             .overflow_y_scroll()
             .gap_8()
-            .when(compact, |body| body.p_4())
+            .when(compact, |body| body.p_3())
             .when(!compact, |body| body.p_8())
             .text_size(theme.text_size(TextSize::Sm))
             .child(

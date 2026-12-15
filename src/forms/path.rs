@@ -90,46 +90,51 @@ impl RenderOnce for PathInput {
                 .update(cx, |input, cx| input.set_disabled(self.disabled, cx));
         }
         let subtle = cx.theme().colors.fg_subtle;
+        let min_input_width = cx.theme().control_height(ControlSize::Md) * 3.0;
         let (state, directories, disabled) = (self.state.clone(), self.directories, self.disabled);
         let icon = if directories {
             IconName::Folder
         } else {
             IconName::File
         };
-        div().w_full().min_w_0().max_w_full().child(
-            Input::new(&self.state)
-                .prefix(Icon::new(icon).size(IconSize::Sm).color(subtle))
-                .suffix(
-                    div().flex_none().child(
-                        Button::new(self.id, "Browse…")
-                            .debug_selector(|| "path-input-browse".into())
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(disabled)
-                            .on_click(move |_, window, cx| {
-                                let state = state.clone();
-                                let options = PathPromptOptions {
-                                    files: !directories,
-                                    directories,
-                                    multiple: false,
-                                    prompt: Some(SharedString::from("Choose")),
-                                };
-                                choose(
-                                    "path input".into(),
-                                    options,
-                                    window,
-                                    cx,
-                                    move |paths, _, cx| {
-                                        if state.read(cx).is_disabled() {
-                                            return;
-                                        }
-                                        let shown = paths[0].display().to_string();
-                                        state.update(cx, |input, cx| input.set_text(shown, cx));
-                                    },
-                                );
-                            }),
-                    ),
-                ),
-        )
+        let browse = Button::new(self.id, "Browse…")
+            .debug_selector(|| "path-input-browse".into())
+            .size(ControlSize::Sm)
+            .variant(ButtonVariant::Ghost)
+            .disabled(disabled)
+            .on_click(move |_, window, cx| {
+                let state = state.clone();
+                let options = PathPromptOptions {
+                    files: !directories,
+                    directories,
+                    multiple: false,
+                    prompt: Some(SharedString::from("Choose")),
+                };
+                choose(
+                    "path input".into(),
+                    options,
+                    window,
+                    cx,
+                    move |paths, _, cx| {
+                        if state.read(cx).is_disabled() {
+                            return;
+                        }
+                        let shown = paths[0].display().to_string();
+                        state.update(cx, |input, cx| input.set_text(shown, cx));
+                    },
+                );
+            });
+        div()
+            .w_full()
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(min_input_width).child(
+                Input::new(&self.state).prefix(Icon::new(icon).size(IconSize::Sm).color(subtle)),
+            ))
+            .child(div().flex_none().child(browse))
     }
 }

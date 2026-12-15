@@ -310,6 +310,7 @@ impl RenderOnce for PrintPreview {
             .child(row("Turn", turn, cx))
             .child(row("Margins", margins, cx))
             .child(row("Copies", copies, cx));
+        let compact = window.viewport_size().width < window.rem_size() * 12.;
         let panel = div()
             .id((self.id.clone(), "settings-panel"))
             .debug_selector(|| "print-preview-settings-panel".into())
@@ -317,8 +318,8 @@ impl RenderOnce for PrintPreview {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_4()
+            .when(compact, |panel| panel.gap_2().p_2())
+            .when(!compact, |panel| panel.gap_4().p_4())
             .bg(colors.surface)
             .child(controls)
             .child(

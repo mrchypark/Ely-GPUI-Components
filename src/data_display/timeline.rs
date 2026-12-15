@@ -150,6 +150,7 @@ impl RenderOnce for TimelineItem {
                             .flex_wrap()
                             .items_start()
                             .gap_3()
+                            .when(theme.touch_mode, |head| head.flex_col().gap_1())
                             .min_h(slot)
                             .text_size(theme.text_size(TextSize::Base))
                             .text_color(colors.fg)
@@ -166,7 +167,7 @@ impl RenderOnce for TimelineItem {
                                 head.child(
                                     div()
                                         .debug_selector(|| "timeline-time".into())
-                                        .w_full()
+                                        .when(!theme.touch_mode, |time| time.w_full())
                                         .max_w_full()
                                         .whitespace_normal()
                                         .text_size(theme.text_size(TextSize::Sm))

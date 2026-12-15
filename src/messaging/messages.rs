@@ -158,7 +158,8 @@ impl ParentElement for ChatMessage {
 }
 
 impl RenderOnce for ChatMessage {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let compact = window.viewport_size().width < window.rem_size() * 12.;
         let theme = cx.theme();
         let colors = &theme.colors;
         let zone = self
@@ -280,6 +281,7 @@ impl RenderOnce for ChatMessage {
                 .flex()
                 .gap_3()
                 .px_3()
+                .when(compact, |row| row.px(gpui::px(4.)).gap(gpui::px(8.)).flex_col())
                 .map(|row| {
                     if joined {
                         row.py_0p5()
@@ -289,10 +291,11 @@ impl RenderOnce for ChatMessage {
                 })
                 .rounded(theme.radius(Radius::Md))
                 .hover(|style| style.bg(colors.hover))
-                .child(gutter)
+                .when(!compact || !joined, |row| row.child(gutter))
                 .child(
                     div()
                         .flex_1()
+                        .when(compact, |body| body.flex_none().w_full())
                         .min_w_0()
                         .flex()
                         .flex_col()
