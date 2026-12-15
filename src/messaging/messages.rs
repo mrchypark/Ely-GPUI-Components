@@ -281,7 +281,11 @@ impl RenderOnce for ChatMessage {
                 .flex()
                 .gap_3()
                 .px_3()
-                .when(compact, |row| row.px(gpui::px(4.)).gap(gpui::px(8.)).flex_col())
+                .when(compact, |row| {
+                    row.px(theme.touch_spacing() * 0.5)
+                        .gap(theme.touch_spacing())
+                        .flex_col()
+                })
                 .map(|row| {
                     if joined {
                         row.py_0p5()

@@ -171,32 +171,25 @@ impl RenderOnce for FieldArray {
                     .when(!touch, |line| line.flex_wrap())
                     .items_start()
                     .gap_2()
-                    .when(touch, |line| line.gap(gpui::px(6.)))
+                    .when(touch, |line| line.gap(cx.theme().touch_spacing() * 0.75))
+                    .child(div().flex_1().min_w_0().child(row))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(row),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(
-                                IconButton::new(("remove-row", ix), IconName::Minus)
-                                    .debug_selector(move || format!("pairs-remove-{ix}"))
-                                    .disabled(disabled)
-                                    .size(ControlSize::Sm)
-                                    .tooltip("Remove")
-                                    .on_click(move |_, window, cx| {
-                                        if disabled {
-                                            return;
-                                        }
-                                        log::info!("field array {id:?}: removed row {ix}");
-                                        if let Some(remove) = &remove {
-                                            remove(ix, window, cx);
-                                        }
-                                    }),
-                            ),
+                        div().flex_none().child(
+                            IconButton::new(("remove-row", ix), IconName::Minus)
+                                .debug_selector(move || format!("pairs-remove-{ix}"))
+                                .disabled(disabled)
+                                .size(ControlSize::Sm)
+                                .tooltip("Remove")
+                                .on_click(move |_, window, cx| {
+                                    if disabled {
+                                        return;
+                                    }
+                                    log::info!("field array {id:?}: removed row {ix}");
+                                    if let Some(remove) = &remove {
+                                        remove(ix, window, cx);
+                                    }
+                                }),
+                        ),
                     )
             });
         let (add, disabled) = (self.on_add, self.disabled);

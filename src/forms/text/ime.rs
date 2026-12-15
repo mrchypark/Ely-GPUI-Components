@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, TextInputConfiguration,
-    SoftKeyboardPolicy, UTF16Selection, Window,
+    Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, SoftKeyboardPolicy,
+    TextInputConfiguration, UTF16Selection, Window,
 };
 
 use super::{

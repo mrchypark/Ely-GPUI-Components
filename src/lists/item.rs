@@ -234,7 +234,9 @@ impl RenderOnce for ListItem {
             .flex()
             .when(wrap_text, |row| row.flex_shrink_0())
             .items_center()
-            .when(compact_wrap_chrome, |row| row.gap(gpui::px(8.)).px(gpui::px(8.)))
+            .when(compact_wrap_chrome, |row| {
+                row.gap(theme.touch_spacing()).px(theme.touch_spacing())
+            })
             .when(!compact_wrap_chrome, |row| row.gap_3().px_3())
             .py_1p5()
             .when(trailing_below, |row| {

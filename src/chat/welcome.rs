@@ -76,7 +76,7 @@ impl RenderOnce for WelcomeScreen {
             .flex_col()
             .items_center()
             .p_6()
-            .when(compact, |screen| screen.p(gpui::px(8.)))
+            .when(compact, |screen| screen.p(theme.touch_spacing()))
             .child(div().flex_1())
             .child(
                 div()
@@ -88,7 +88,7 @@ impl RenderOnce for WelcomeScreen {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .when(compact, |content| content.gap(gpui::px(12.)))
+                    .when(compact, |content| content.gap(theme.touch_spacing() * 1.5))
                     .child(
                         div()
                             .w_full()
@@ -98,7 +98,7 @@ impl RenderOnce for WelcomeScreen {
                             .justify_center()
                             .gap_3()
                             .when(compact, |heading| {
-                                heading.flex_col().gap(gpui::px(8.))
+                                heading.flex_col().gap(theme.touch_spacing())
                             })
                             .child(
                                 Icon::new(IconName::Sparkles)
@@ -157,7 +157,8 @@ impl SuggestionChips {
 }
 
 impl RenderOnce for SuggestionChips {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
         let disabled = self.disabled;
         let stack_chips = window.viewport_size().width < window.rem_size() * 30.;
         div()
@@ -169,7 +170,7 @@ impl RenderOnce for SuggestionChips {
             .when(!stack_chips, |chips| chips.flex_wrap())
             .justify_center()
             .gap_2()
-            .when(stack_chips, |chips| chips.gap(gpui::px(8.)))
+            .when(stack_chips, |chips| chips.gap(theme.touch_spacing()))
             .children(
                 self.prompts
                     .into_iter()
@@ -298,11 +299,7 @@ impl RenderOnce for CapabilityCards {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let compact = window.viewport_size().width < window.rem_size() * 48.;
-        let columns = if compact {
-            1
-        } else {
-            3
-        };
+        let columns = if compact { 1 } else { 3 };
         div()
             .grid()
             .w_full()
@@ -310,7 +307,7 @@ impl RenderOnce for CapabilityCards {
             .max_w_full()
             .grid_cols(columns)
             .gap_3()
-            .when(compact, |cards| cards.gap(gpui::px(8.)))
+            .when(compact, |cards| cards.gap(theme.touch_spacing()))
             .children(
                 self.cards
                     .into_iter()
@@ -323,7 +320,7 @@ impl RenderOnce for CapabilityCards {
                             .min_w_0()
                             .max_w_full()
                             .p_3()
-                            .when(compact, |card| card.p(gpui::px(8.)))
+                            .when(compact, |card| card.p(theme.touch_spacing()))
                             .rounded(theme.radius(Radius::Lg))
                             .border_1()
                             .border_color(colors.border)
@@ -342,7 +339,7 @@ impl RenderOnce for CapabilityCards {
                             .child(
                                 div()
                                     .mb_2()
-                                    .when(compact, |icon| icon.mb(gpui::px(8.)))
+                                    .when(compact, |icon| icon.mb(theme.touch_spacing()))
                                     .size(theme.avatar_size(AvatarSize::Sm))
                                     .flex()
                                     .items_center()

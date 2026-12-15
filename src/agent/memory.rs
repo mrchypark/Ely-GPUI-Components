@@ -339,7 +339,13 @@ impl RenderOnce for CheckpointList {
                             .debug_selector(move || format!("checkpoint-rewind-{ix}"))
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .map(|button| if compact { button.full_width() } else { button.icon(IconName::RotateCcw) })
+                            .map(|button| {
+                                if compact {
+                                    button.full_width()
+                                } else {
+                                    button.icon(IconName::RotateCcw)
+                                }
+                            })
                             .disabled(disabled)
                             .on_click(move |_, window, cx| {
                                 if disabled {
