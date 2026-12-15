@@ -85,6 +85,7 @@ pub fn history(_: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         amount,
         currency: "USD".into(),
         state,
+        disabled: false,
     };
     section(
         "BillingHistory · UpgradePrompt / Paywall",

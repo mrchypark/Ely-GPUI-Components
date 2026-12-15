@@ -99,7 +99,7 @@ fn forms_first_input_is_revealed_when_keyboard_shrinks_the_viewport(cx: &mut Tes
     let gallery_focus = view.read_with(cx, |view, _| view.focus.clone());
     assert!(cx.update(|window, cx| gallery_focus.contains_focused(window, cx)));
     assert!(
-        cx.update(|window, _| window.focused_text_input_geometry())
+        cx.update(|window, cx| ely_gpui_component::forms::focused_text_input_bounds(window, cx))
             .is_some(),
         "focused input must have painted geometry"
     );
@@ -111,7 +111,8 @@ fn forms_first_input_is_revealed_when_keyboard_shrinks_the_viewport(cx: &mut Tes
         cx.update(|window, cx| window.focused(cx)),
         Some(focus.clone())
     );
-    let geometry = cx.update(|window, _| window.focused_text_input_geometry());
+    let geometry =
+        cx.update(|window, cx| ely_gpui_component::forms::focused_text_input_bounds(window, cx));
     let (offset, max, bounds) = view.read_with(cx, |view, _| {
         (
             view.scroll.offset(),
@@ -179,10 +180,9 @@ fn floating_keyboard_reveals_the_newly_focused_field(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|window, cx| window.focused(cx)), Some(focus));
     let field = cx.debug_bounds("gallery-forms-small-input").unwrap();
     let overlap = field.intersect(&keyboard);
-    let geometry = cx.update(|window, _| window.focused_text_input_geometry());
-    let focused_element = geometry
-        .and_then(|(element, _)| element)
-        .expect("focused input bounds");
+    let geometry =
+        cx.update(|window, cx| ely_gpui_component::forms::focused_text_input_bounds(window, cx));
+    let focused_element = geometry.expect("focused input bounds");
     assert!(
         focused_element.top() >= field.top() && focused_element.bottom() <= field.bottom(),
         "focused input {focused_element:?} is not the second field {field:?}"

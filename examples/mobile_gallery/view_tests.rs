@@ -79,7 +79,7 @@ fn focused_palette_keyboard_does_not_scroll_gallery(cx: &mut TestAppContext) {
         cx.update(|window, cx| { ely_gpui_component::primitives::focused_in_takeover(window, cx) })
     );
     assert!(
-        cx.update(|window, _| window.focused_text_input_geometry())
+        cx.update(|window, cx| ely_gpui_component::forms::focused_text_input_bounds(window, cx))
             .is_some()
     );
     let before = view.read_with(cx, |view, _| view.scroll.offset());
@@ -91,7 +91,8 @@ fn focused_palette_keyboard_does_not_scroll_gallery(cx: &mut TestAppContext) {
         window.on_next_frame(move |window, cx| {
             window.focus(&other, cx);
             window.focus(&focused, cx);
-            stale_seen.set(window.focused_text_input_geometry().is_none());
+            stale_seen
+                .set(ely_gpui_component::forms::focused_text_input_bounds(window, cx).is_none());
         });
     });
     view.update(cx, |view, cx| {
@@ -454,4 +455,3 @@ fn story_buttons_preserve_page_catalog_and_reject_unknown_addresses(cx: &mut Tes
         assert!(view.story.is_none());
     });
 }
-
