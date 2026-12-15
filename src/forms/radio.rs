@@ -302,7 +302,8 @@ impl RenderOnce for RadioGroup {
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod mobile_tests {
     use super::{Choice, RadioGroup};
     use crate::theme::Theme;
