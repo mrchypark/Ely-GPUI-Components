@@ -134,3 +134,7 @@ path = "examples/docs/i18n.rs"
 [[example]]
 name = "docs_render"
 path = "examples/docs/render.rs"
+
+[patch.crates-io]
+gpui-fast = { git = "https://github.com/mrchypark/gpui-fast", rev = "b2358b4b117a8dc11eab0af7126ea42de9b8e949" }
+gpui-fast-macos = { git = "https://github.com/mrchypark/gpui-fast", rev = "b2358b4b117a8dc11eab0af7126ea42de9b8e949" }

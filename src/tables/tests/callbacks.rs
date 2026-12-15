@@ -11,11 +11,13 @@ use crate::{
     theme::Theme,
 };
 
+type Changes = Rc<RefCell<Vec<(String, bool)>>>;
+
 struct CallbackTable {
     controlled: bool,
     disabled: bool,
-    sorts: Rc<RefCell<Vec<(String, bool)>>>,
-    details: Rc<RefCell<Vec<(String, bool)>>>,
+    sorts: Changes,
+    details: Changes,
 }
 
 impl Render for CallbackTable {
@@ -51,8 +53,8 @@ fn fixture(
 ) -> (
     Entity<CallbackTable>,
     &mut VisualTestContext,
-    Rc<RefCell<Vec<(String, bool)>>>,
-    Rc<RefCell<Vec<(String, bool)>>>,
+    Changes,
+    Changes,
 ) {
     cx.update(Theme::init);
     let sorts = Rc::new(RefCell::new(Vec::new()));
