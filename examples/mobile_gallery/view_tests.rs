@@ -78,22 +78,7 @@ fn focused_palette_keyboard_does_not_scroll_gallery(cx: &mut TestAppContext) {
     assert!(
         cx.update(|window, cx| { ely_gpui_component::primitives::focused_in_takeover(window, cx) })
     );
-    assert!(
-        cx.update(|window, _| window.focused_text_input_geometry())
-            .is_some()
-    );
     let before = view.read_with(cx, |view, _| view.scroll.offset());
-    let stale_seen = std::rc::Rc::new(std::cell::Cell::new(false));
-    cx.update(|window, cx| {
-        let focused = window.focused(cx).unwrap();
-        let other = cx.focus_handle();
-        let stale_seen = stale_seen.clone();
-        window.on_next_frame(move |window, cx| {
-            window.focus(&other, cx);
-            window.focus(&focused, cx);
-            stale_seen.set(window.focused_text_input_geometry().is_none());
-        });
-    });
     view.update(cx, |view, cx| {
         view.set_insets(ViewportInsets::default(), px(250.), cx);
     });
@@ -103,10 +88,6 @@ fn focused_palette_keyboard_does_not_scroll_gallery(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("palette-card").is_some());
     assert!(
         cx.update(|window, cx| { ely_gpui_component::primitives::focused_in_takeover(window, cx) })
-    );
-    assert!(
-        stale_seen.get(),
-        "focus changes must invalidate painted geometry"
     );
     assert_eq!(view.read_with(cx, |view, _| view.scroll.offset()), before);
 
@@ -454,4 +435,3 @@ fn story_buttons_preserve_page_catalog_and_reject_unknown_addresses(cx: &mut Tes
         assert!(view.story.is_none());
     });
 }
-

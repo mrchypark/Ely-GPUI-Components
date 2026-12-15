@@ -220,7 +220,7 @@ impl ChangesList {
                 .min_w_0()
                 .flex_col()
                 .items_stretch()
-                .gap_2()
+                .gap(theme.touch_spacing())
                 .child(
                     div()
                         .flex()
@@ -279,7 +279,12 @@ impl ChangesList {
             .focus_ring(cx)
             .when(picked, |row| row.bg(colors.selection))
             .flex()
-            .when(compact, |row| row.flex_col().items_stretch().gap_2().p_2())
+            .when(compact, |row| {
+                row.flex_col()
+                    .items_stretch()
+                    .gap(theme.touch_spacing())
+                    .p_2()
+            })
             .when(!compact, |row| row.items_center().gap_2().px_2().py_1())
             .rounded(theme.radius(Radius::Sm))
             .when(!self.disabled, |row| {
@@ -389,7 +394,11 @@ impl ChangesList {
                         .flex()
                         .flex_row()
                         .when(compact, |header| {
-                            header.flex_col().items_stretch().gap_2().p_2()
+                            header
+                                .flex_col()
+                                .items_stretch()
+                                .gap(theme.touch_spacing())
+                                .p_2()
                         })
                         .when(!compact, |header| {
                             header.items_center().gap_2().px_2().py_1()

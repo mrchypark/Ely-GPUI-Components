@@ -8,6 +8,7 @@ mod highlight;
 mod ime;
 mod owner;
 
+mod length;
 mod state;
 
 #[cfg(all(test, feature = "test-support"))]
@@ -416,7 +417,7 @@ impl TextInput {
 
     /// Replaces all text and puts the caret at its end. Not an undo step.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let text = self.admit(&text.into(), 0);
+        let text = self.admit(&text.into(), 0..self.text.len());
         let text = match &self.fit {
             Some(fit) => {
                 let base = self.committed();

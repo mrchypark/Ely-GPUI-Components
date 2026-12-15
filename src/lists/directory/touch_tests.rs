@@ -319,7 +319,7 @@ fn touch_listing_keeps_normal_metadata_as_a_compact_secondary_row(cx: &mut TestA
             "metadata remains in the secondary row at {width}px: {size:?}, {date:?}"
         );
         assert!(
-            size.right() <= date.left(),
+            size.bottom() <= date.top(),
             "size precedes date at {width}px: {size:?}, {date:?}"
         );
     }

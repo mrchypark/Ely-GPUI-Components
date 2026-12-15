@@ -326,7 +326,7 @@ fn mobile_visible_update_crash_and_zoom_controls_accept_pointer_taps(cx: &mut Te
     click("shell-update-dialog-later", "shell-update-dialog", cx);
     assert!(!snapshot(&view, cx).update_visible);
     select("CrashReporter", "mobile-crash", cx);
-    click("shell-crash-send", "shell-crash", cx);
+    click("shell-crash-send-Send report", "shell-crash", cx);
     let state = snapshot(&view, cx);
     assert!(state.report_sent && !state.report_visible);
     assert!(state.last.contains("nothing transmitted"));

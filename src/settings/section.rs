@@ -75,6 +75,7 @@ impl RenderOnce for SettingsLayout {
                 list.row(
                     key.clone(),
                     ListItem::new((self.id.clone(), format!("section-{key}")), name.clone())
+                        .wrap_text(true)
                         .disabled(self.disabled)
                         .leading(Icon::new(*icon).size(IconSize::Sm).color(muted)),
                 )
@@ -88,6 +89,7 @@ impl RenderOnce for SettingsLayout {
                 .gap_0p5()
                 .children(self.sections.iter().map(|(key, name, icon)| {
                     ListItem::new((self.id.clone(), format!("section-{key}")), name.clone())
+                        .wrap_text(true)
                         .disabled(true)
                         .selected(*key == self.selected)
                         .leading(Icon::new(*icon).size(IconSize::Sm).color(muted))
@@ -111,6 +113,7 @@ impl RenderOnce for SettingsLayout {
             .flex_col()
             .min_w_0()
             .gap_3()
+            .when(theme.touch_mode, |layout| layout.gap(theme.touch_spacing()))
             .child(div().w_full().min_w_0().child(list))
             .child(div().w_full().min_w_0().children(self.page))
     }
@@ -155,7 +158,7 @@ impl RenderOnce for SettingsSection {
             .flex_col()
             .gap_1()
             .when(theme.touch_mode, |section| {
-                section.gap(theme.touch_spacing() * 0.5)
+                section.gap(theme.touch_spacing())
             })
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title))
             .children(self.description.map(|text| {
@@ -234,8 +237,7 @@ impl RenderOnce for SettingsRow {
             .gap_2()
             .py_3()
             .when(theme.touch_mode, |row| {
-                row.gap(theme.touch_spacing())
-                    .py(theme.touch_spacing() * 1.5)
+                row.gap(theme.touch_spacing()).py(theme.touch_spacing())
             })
             .border_b_1()
             .border_color(theme.colors.border)

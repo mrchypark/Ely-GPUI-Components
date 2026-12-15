@@ -236,7 +236,7 @@ fn answer_captcha(value: &str, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn playlist_and_captcha_gate_actions_then_resume_after_reenable(cx: &mut TestAppContext) {
     setup(cx);
-    cx.update(|cx| crate::forms::bind_keys(cx));
+    cx.update(crate::forms::bind_keys);
     cx.update(|cx| crate::theme::Theme::update(cx, |theme| theme.touch_mode = true));
     let (view, cx) = cx.add_window_view(|_, _| DisabledActions {
         disabled: false,

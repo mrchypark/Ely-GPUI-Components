@@ -372,7 +372,7 @@ impl RenderOnce for DensitySelector {
             .debug_selector(|| "density-selector".into())
             .min_w_0()
             .max_w_full()
-            .when(compact, |choice| choice.w_full())
+            .w_full()
             .child(control)
     }
 }

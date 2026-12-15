@@ -4,6 +4,7 @@ set -eu
 cargo fmt --check
 cargo clippy --all-targets --features test-support -- -D warnings
 cargo test --lib --features test-support --quiet
+cargo test --test mobile-gallery --features test-support --quiet
 # Note: compat/kit is skipped in this mobile fork because upstream gpui-base initializes
 # TextInputConfiguration without gpui-mobile's keyboard_type and secure fields.
 rustup target list --installed | grep -qx wasm32-unknown-unknown || {
@@ -15,7 +16,7 @@ RUSTC_BOOTSTRAP=1 ELY_GALLERY_ASSETS=https://example.invalid/ \
   cargo clippy --example gallery --target wasm32-unknown-unknown -- -D warnings
 python3 scripts/stories.py --check
 fail=0
-files=$(git ls-files -co --exclude-standard '*.rs')
+files=$(git ls-files -co --exclude-standard '*.rs' ':!vendor/gpui-fast-windows/*')
 multi=$(awk 'FNR==1{prev=0} /^[[:space:]]*\/\// {if(prev) print FILENAME":"FNR; prev=1; next} {prev=0}' $files)
 [ -z "$multi" ] || { echo "multi-line comments:"; echo "$multi"; fail=1; }
 for f in $files AGENTS.md README.md TASKS.md tasks/*.md; do

@@ -174,15 +174,18 @@ impl super::MobileGallery {
                     if view.floating_keyboard.is_none() && keyboard <= px(0.) {
                         return;
                     }
-                    let Some((element, caret)) = window.focused_text_input_geometry() else {
-                        view.retry_keyboard_reveal(cx);
-                        return;
-                    };
                     if ely_gpui_component::primitives::focused_in_takeover(window, cx)
                         || !view.focus.contains_focused(window, cx)
                     {
                         return;
                     }
+                    let Some(bounds) =
+                        ely_gpui_component::forms::focused_text_input_bounds(window, cx)
+                    else {
+                        view.retry_keyboard_reveal(cx);
+                        return;
+                    };
+                    let (element, caret) = (Some(bounds), None);
                     if let (Some(floating_keyboard), Some(bounds)) =
                         (view.floating_keyboard, element.or(caret))
                     {

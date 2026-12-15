@@ -47,7 +47,10 @@ fn memory_line(
 ) -> gpui::Div {
     let ready = !disabled && !field.read(cx).text().trim().is_empty();
     let (typed, pressed, enter) = (field.clone(), field.clone(), on_send.clone());
-    let input = div().flex_1().min_w_0().child(Input::new(field));
+    let input = div()
+        .flex_1()
+        .min_w(cx.theme().control_height(ControlSize::Md) * 3.0)
+        .child(Input::new(field));
     let input = if disabled {
         input
     } else {
@@ -65,7 +68,10 @@ fn memory_line(
         button.on_click(move |_, window, cx| send_memory(&pressed, &on_send, window, cx))
     };
     div()
+        .w_full()
+        .min_w_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .child(input)
@@ -313,7 +319,8 @@ impl CheckpointList {
 }
 
 impl RenderOnce for CheckpointList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let compact = window.viewport_size().width < window.rem_size() * 12.;
         let colors = cx.theme().colors.clone();
         let current = self.current;
         let disabled = self.disabled;
@@ -332,7 +339,13 @@ impl RenderOnce for CheckpointList {
                             .debug_selector(move || format!("checkpoint-rewind-{ix}"))
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .icon(IconName::RotateCcw)
+                            .map(|button| {
+                                if compact {
+                                    button.full_width()
+                                } else {
+                                    button.icon(IconName::RotateCcw)
+                                }
+                            })
                             .disabled(disabled)
                             .on_click(move |_, window, cx| {
                                 if disabled {

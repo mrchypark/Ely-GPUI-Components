@@ -101,6 +101,7 @@ impl RenderOnce for RecentProjects {
                 .when(compact, |row| row.flex_col().items_start().gap_1())
                 .when(!compact, |row| row.items_center().gap_3())
                 .px_2()
+                .when(compact, |row| row.px_1())
                 .py_1p5()
                 .rounded(theme.radius(Radius::Md))
                 .cursor_pointer()
@@ -120,6 +121,7 @@ impl RenderOnce for RecentProjects {
                         .items_center()
                         .gap_3()
                         .when(compact, |detail| detail.w_full())
+                        .when(compact, |detail| detail.gap_2())
                         .when(!compact, |detail| detail.min_w(theme.label_width()))
                         .child(
                             Icon::new(IconName::Folder)

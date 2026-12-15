@@ -7,34 +7,20 @@ use crate::theme::ActiveTheme;
 
 impl TextInput {
     /// Keeps what `filter` and `max_len` allow of `incoming`.
-    pub(super) fn admit(&self, incoming: &str, keep: usize) -> String {
+    pub(super) fn admit(&self, incoming: &str, range: Range<usize>) -> String {
         let allowed: String = incoming
             .chars()
             .filter(|ch| self.filter.as_ref().is_none_or(|allow| allow(*ch)))
             .collect();
         let allowed: String = match self.max_len {
-            Some(max) => allowed.chars().take(max.saturating_sub(keep)).collect(),
+            Some(max) => {
+                let keep = self.text.chars().count() - self.text[range.clone()].chars().count();
+                allowed.chars().take(max.saturating_sub(keep)).collect()
+            }
             None => allowed,
         };
         if let Some(maximum) = self.max_utf16 {
-            // The retained part is measured from the actual selected range, not scalar count.
-            let retained = self
-                .text
-                .encode_utf16()
-                .count()
-                .saturating_sub(self.text[self.selection.clone()].encode_utf16().count());
-            let mut remaining = maximum.saturating_sub(if keep == 0 { 0 } else { retained });
-            allowed
-                .chars()
-                .take_while(|ch| {
-                    if ch.len_utf16() > remaining {
-                        false
-                    } else {
-                        remaining -= ch.len_utf16();
-                        true
-                    }
-                })
-                .collect()
+            super::length::limit_utf16(&self.text, range, &allowed, maximum)
         } else {
             allowed
         }
@@ -66,8 +52,7 @@ impl TextInput {
         } else {
             incoming.replace("\r\n", "\n")
         };
-        let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
-        let incoming = self.admit(&incoming, kept);
+        let incoming = self.admit(&incoming, range.clone());
         if incoming.is_empty() && range.is_empty() {
             return;
         }

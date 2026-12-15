@@ -8,6 +8,8 @@ use gpui::{
 };
 #[cfg(target_os = "ios")]
 use gpui::{Hitbox, HitboxBehavior, TouchDragEvent, TouchPhase};
+#[cfg(target_os = "ios")]
+use std::time::Duration;
 
 use super::{Highlight, Layout, TextInput};
 use crate::{
@@ -386,7 +388,10 @@ impl Element for TextElement {
                             return;
                         }
                         let claimed = input.update(cx, |input, cx| {
-                            if input.disabled || !input.focus().is_focused(window) {
+                            if input.disabled
+                                || !input.focus().is_focused(window)
+                                || event.held_for < Duration::from_millis(500)
+                            {
                                 return false;
                             }
                             let start = input.offset_for_point(event.start_position);

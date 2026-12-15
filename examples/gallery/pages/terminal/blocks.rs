@@ -7,7 +7,9 @@ use ely_gpui_component::{
     terminal::{AnsiText, CommandBlock, CommandHistory, CommandState, PastCommand},
     typography::Caption,
 };
-use gpui::{App, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
+use gpui::{
+    App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
+};
 
 use crate::ui::{keep, row, section, set};
 
@@ -123,9 +125,9 @@ pub fn ansi(cx: &mut App) -> impl IntoElement + use<> {
             .flex()
             .flex_col()
             .gap_1()
-            .child(AnsiText::new("\x1b[30m■\x1b[31m■\x1b[32m■\x1b[33m■\x1b[34m■\x1b[35m■\x1b[36m■\x1b[37m■ \x1b[90m■\x1b[91m■\x1b[92m■\x1b[93m■\x1b[94m■\x1b[95m■\x1b[96m■\x1b[97m■\x1b[0m  the sixteen, dark and bright"))
-            .child(AnsiText::new("\x1b[1mbold\x1b[0m  \x1b[2mdim\x1b[0m  \x1b[3mitalic\x1b[0m  \x1b[4munderline\x1b[0m  \x1b[9mstruck\x1b[0m  \x1b[7m inverse \x1b[0m"))
-            .child(AnsiText::new("\x1b[38;5;24m██\x1b[38;5;30m██\x1b[38;5;36m██\x1b[38;5;72m██\x1b[38;5;108m██\x1b[38;5;144m██\x1b[38;5;180m██\x1b[38;5;216m██\x1b[0m  the cube  \x1b[38;2;81;130;193m██\x1b[38;2;0;149;137m██\x1b[38;2;170;115;43m██\x1b[0m  true color"))
-            .child(AnsiText::new("\x1b[42;30m PASS \x1b[0m palette  \x1b[41;97m FAIL \x1b[0m tokens  \x1b[43;30m SKIP \x1b[0m motion")),
+            .child(div().id(("ansi-sample", 0usize)).child(AnsiText::new("\x1b[30m■\x1b[31m■\x1b[32m■\x1b[33m■\x1b[34m■\x1b[35m■\x1b[36m■\x1b[37m■ \x1b[90m■\x1b[91m■\x1b[92m■\x1b[93m■\x1b[94m■\x1b[95m■\x1b[96m■\x1b[97m■\x1b[0m  the sixteen, dark and bright")))
+            .child(div().id(("ansi-sample", 1usize)).child(AnsiText::new("\x1b[1mbold\x1b[0m  \x1b[2mdim\x1b[0m  \x1b[3mitalic\x1b[0m  \x1b[4munderline\x1b[0m  \x1b[9mstruck\x1b[0m  \x1b[7m inverse \x1b[0m")))
+            .child(div().id(("ansi-sample", 2usize)).child(AnsiText::new("\x1b[38;5;24m██\x1b[38;5;30m██\x1b[38;5;36m██\x1b[38;5;72m██\x1b[38;5;108m██\x1b[38;5;144m██\x1b[38;5;180m██\x1b[38;5;216m██\x1b[0m  the cube  \x1b[38;2;81;130;193m██\x1b[38;2;0;149;137m██\x1b[38;2;170;115;43m██\x1b[0m  true color")))
+            .child(div().id(("ansi-sample", 3usize)).child(AnsiText::new("\x1b[42;30m PASS \x1b[0m palette  \x1b[41;97m FAIL \x1b[0m tokens  \x1b[43;30m SKIP \x1b[0m motion"))),
     )
 }

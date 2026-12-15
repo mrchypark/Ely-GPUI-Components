@@ -5,7 +5,7 @@ use ely_gpui_component::{
 };
 use gpui::{
     Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
-    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window, div, point, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use gpui_mobile::{
@@ -83,20 +83,12 @@ pub struct MobileGallery {
     reveal_pending: bool,
     reveal_retries: u8,
     reveal_viewport: Option<(Pixels, Pixels)>,
-    _focus_changes: Subscription,
 }
 
 impl MobileGallery {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let weak = cx.weak_entity();
-        let focus_changes = window.on_focus_changed(cx, move |_, cx| {
-            let _ = weak.update(cx, |view, cx| {
-                view.reveal_retries = 1;
-                cx.notify();
-            });
-        });
         Self {
             focus,
             page: 0,
@@ -112,7 +104,6 @@ impl MobileGallery {
             reveal_pending: false,
             reveal_retries: 1,
             reveal_viewport: None,
-            _focus_changes: focus_changes,
         }
     }
 
