@@ -315,7 +315,9 @@ impl RenderOnce for BlameView {
                         .on_scroll(|event, _, cx| {
                             let horizontal = match event.delta {
                                 ScrollDelta::Pixels(delta) => delta.x.abs() > delta.y.abs(),
-                                ScrollDelta::Lines(delta) => delta.x.abs() > delta.y.abs(),
+                                ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => {
+                                    delta.x.abs() > delta.y.abs()
+                                }
                             };
                             if horizontal {
                                 cx.stop_propagation();

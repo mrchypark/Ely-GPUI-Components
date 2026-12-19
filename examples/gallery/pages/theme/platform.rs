@@ -141,10 +141,14 @@ fn frosted(cx: &mut App) {
         window_background: WindowBackgroundAppearance::Blurred,
         ..Default::default()
     };
-    match cx.open_window(options, |_, cx| cx.new(|_| Frosted)) {
-        Ok(handle) => Opened::insert("frosted", handle.into(), cx),
+    let task = cx.open_window(options, |_, cx| cx.new(|_| Frosted));
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => {
+            cx.update(|cx| Opened::insert("frosted", handle.into(), cx));
+        }
         Err(error) => log::error!("gallery: frosted window failed: {error:#}"),
-    }
+    })
+    .detach();
 }
 
 /// A window whose sidebar lets the desktop through.

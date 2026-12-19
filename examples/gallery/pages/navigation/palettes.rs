@@ -442,15 +442,20 @@ pub fn search_palette(
                                 return;
                             }
                             let went = launched.clone();
-                            let opened = QuickLauncher::open(
+                            let task = QuickLauncher::open(
                                 search,
                                 move |value, _, cx| set(&went, Some(value.clone()), cx),
                                 cx,
                             );
-                            match opened {
-                                Ok(handle) => Opened::insert("launcher", handle.into(), cx),
+                            cx.spawn(async move |cx| match task.await {
+                                Ok(handle) => {
+                                    cx.update(|cx| {
+                                        Opened::insert("launcher", handle.into(), cx)
+                                    });
+                                }
                                 Err(error) => log::error!("gallery: launcher: {error:#}"),
-                            }
+                            })
+                            .detach();
                         }),
                 ),
                 cx,

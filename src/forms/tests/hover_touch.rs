@@ -332,6 +332,7 @@ impl Render for PhoneTree {
 
 fn touch(cx: &mut VisualTestContext, phase: TouchPhase, at: Point<gpui::Pixels>) {
     cx.simulate_event(TouchEvent {
+        timestamp: None,
         id: TouchId(1),
         phase,
         position: at,

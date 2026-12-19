@@ -193,6 +193,7 @@ fn touch_taps_on_input_focus_and_keep_accepting_text(cx: &mut TestAppContext) {
     for _ in 0..2 {
         for phase in [TouchPhase::Started, TouchPhase::Ended] {
             cx.simulate_event(TouchEvent {
+                timestamp: None,
                 id: TouchId(1),
                 phase,
                 position: center,

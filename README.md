@@ -11,19 +11,15 @@ Status: early. `TASKS.md` tracks every component, chapter by chapter. To help, s
 
 ```toml
 [dependencies]
-ely-gpui-component = { git = "https://github.com/mrchypark/Ely-GPUI-Components" }
-gpui = { package = "gpui-fast", version = "=0.1.14" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.14", features = ["font-kit"] }
+ely-gpui-component = { git = "https://github.com/mrchypark/Ely-GPUI-Components", branch = "feature/kit-1.0" }
+gpui = { package = "gpui-fast", version = "=0.1.23" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.23", features = ["font-kit"] }
 ```
 
-Mobile applications using `gpui-mobile` must also apply its
-workspace-root `[patch.crates-io]` overrides for `gpui-fast` and
-`gpui-fast-wgpu`. Cargo does not inherit patches from dependencies. Without
-those overrides, the registry packages do not include the mobile patches.
-On macOS, `gpui-fast-macos` 0.1.14 requires the workspace-root patch in this
-repository's `Cargo.toml`, pinned to the mobile fork; its three unstable calls use stable
-equivalents. Cargo does not inherit this patch from Ely. CI uses Rust 1.99.0;
-Android and iOS simulator integration builds are checked with Rust 1.97.1.
+Copy the workspace-root `[patch.crates-io]` entries from
+[compat/kit/Cargo.toml](compat/kit/Cargo.toml) when using Kit and Ely together.
+Cargo does not inherit these pins from dependencies. They keep both libraries
+on one GPUI runtime and preserve mobile text input configuration.
 
 ```rust
 use ely_gpui_component::{Assets, theme::{Mode, Theme}};
@@ -41,7 +37,7 @@ fn main() {
 
 ## With GPUI Kit
 
-Ely runs beside Longbridge's [GPUI Kit](https://gpui-kit.com) 0.9.1 with its `gpui-fast` feature in one window. Pass `Assets::before(gpui_kit::assets::Assets)` as the one asset source, call both `init`s, open the window with `gpui_kit::open_window`, and wrap the view in Ely's root `FocusScope`. The [guide](https://elygpui.com/docs/gpui-kit) covers themes, focus and the inspector; `compat/kit` holds a whole app and the tests behind each claim.
+Ely runs beside Longbridge's [GPUI Kit](https://gpui-kit.com) 1.0.0 with its `gpui-fast` feature in one window. Pass `Assets::before(gpui_kit::assets::Assets)` as the one asset source, call both `init`s, open the window with `gpui_kit::open_window`, and wrap the view in Ely's root `FocusScope`. The [guide](https://elygpui.com/docs/gpui-kit) covers themes, focus and the inspector; `compat/kit` holds a whole app and the tests behind each claim.
 
 ## Gallery
 

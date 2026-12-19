@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClipboardItem, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowHandle, div,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, WindowHandle, div,
 };
 
 use super::{Hosted, open_hosted};
@@ -88,7 +88,7 @@ impl CrashReporter {
         self
     }
 
-    pub fn open(self, cx: &mut App) -> anyhow::Result<WindowHandle<Hosted<CrashReporter>>> {
+    pub fn open(self, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Hosted<CrashReporter>>>> {
         let size = cx.theme().dialog_window();
         let window_title = self
             .title

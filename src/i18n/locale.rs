@@ -84,7 +84,7 @@ pub const LOCALES: [Locale; 8] = [
         "ko-KR",
         "한국어",
         (',', '.'),
-        "%Y. %-m. %-d.",
+        "%y. %-m. %-d.",
         Direction::Ltr,
     ),
     locale("zh-CN", "中文", (',', '.'), "%Y/%-m/%-d", Direction::Ltr),

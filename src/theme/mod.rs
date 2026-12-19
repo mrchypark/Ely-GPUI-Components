@@ -1,6 +1,7 @@
 mod calendar;
 mod canvas;
 mod chart;
+mod contrast;
 mod dashboard;
 mod files;
 mod generative;
@@ -30,6 +31,7 @@ use crate::motion;
 pub use calendar::CalendarSizes;
 pub use canvas::CanvasSizes;
 pub use chart::ChartSizes;
+pub use contrast::{contrast, grades, over};
 pub use dashboard::DashboardSizes;
 pub use files::FileSizes;
 pub use generative::GenerativeSizes;

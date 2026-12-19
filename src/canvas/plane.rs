@@ -354,6 +354,10 @@ impl RenderOnce for InfiniteCanvas {
                         let line = f32::from(window.line_height());
                         (lines.x * line, lines.y * line)
                     }
+                    ScrollDelta::Pages(pages) => (
+                        pages.x * f32::from(bounds.size.width),
+                        pages.y * f32::from(bounds.size.height),
+                    ),
                 };
                 if delta == (0.0, 0.0) {
                     return;

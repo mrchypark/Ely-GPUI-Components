@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Task,
     Window, WindowHandle, div, prelude::*,
 };
 
@@ -228,7 +228,7 @@ impl UpdateDialog {
 
     update_actions!();
 
-    pub fn open(self, cx: &mut App) -> anyhow::Result<WindowHandle<Hosted<UpdateDialog>>> {
+    pub fn open(self, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Hosted<UpdateDialog>>>> {
         let size = cx.theme().dialog_window();
         open_hosted(text(cx, "update.title", &[]), size, self, cx)
     }

@@ -11,6 +11,7 @@ mod responsive_tests;
 mod scroll;
 mod scroll_aids;
 mod scroll_refresh;
+mod scroll_thumb;
 #[cfg(all(test, feature = "test-support"))]
 mod scroll_touch;
 pub(crate) mod seeded;
