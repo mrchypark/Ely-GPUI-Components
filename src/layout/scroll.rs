@@ -1,18 +1,18 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Axis, Bounds, Canvas, Div, ElementId, EmptyView, Entity, EntityId,
-    FocusHandle, HoverListenerMode, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    AnyElement, App, Axis, Bounds, Canvas, Div, ElementId, EmptyView, FocusHandle,
+    HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
     div, point, prelude::*,
 };
 use smallvec::SmallVec;
-use web_time::Instant;
 
-use super::{ScrollShadow, scroll_refresh};
-use crate::{motion, theme::ActiveTheme};
-
-const IDLE: Duration = Duration::from_millis(900);
+use super::{
+    ScrollShadow, scroll_refresh,
+    scroll_thumb::{Activity, ThumbDrag, thumb_fills, track_activity},
+};
+use crate::theme::ActiveTheme;
 
 /// Sets `scroll`'s offset along `axis` whole so `item`, as painted, sits inside the box, its start first when it is longer; true when it moved.
 pub(crate) fn bring_into_view(scroll: &ScrollHandle, item: Bounds<Pixels>, axis: Axis) -> bool {
@@ -126,32 +126,6 @@ pub fn on_axis<E: Styled>(mut element: E) -> E {
     element
 }
 
-struct Activity {
-    handle: ScrollHandle,
-    last: Point<Pixels>,
-    active_at: Option<Instant>,
-    hovered: bool,
-}
-
-/// Visibility 0..=1: full while active, fading after `IDLE`.
-fn presence(activity: &Activity, fade: Duration) -> f32 {
-    if activity.hovered {
-        return 1.0;
-    }
-    let Some(at) = activity.active_at else {
-        return 0.0;
-    };
-    let quiet = at.elapsed().saturating_sub(IDLE);
-    1.0 - (quiet.as_secs_f32() / fade.as_secs_f32()).min(1.0)
-}
-
-/// Thumb start at press, and the pointer's first position.
-struct ThumbDrag {
-    owner: EntityId,
-    start: Pixels,
-    anchor: Rc<Cell<Option<Pixels>>>,
-}
-
 /// Overlay thumb for a `ScrollHandle`; drag it to scroll.
 #[derive(IntoElement)]
 pub struct Scrollbar {
@@ -159,6 +133,7 @@ pub struct Scrollbar {
     handle: ScrollHandle,
     axis: Axis,
     presence: f32,
+    surface: Option<Hsla>,
 }
 
 impl Scrollbar {
@@ -168,12 +143,19 @@ impl Scrollbar {
             handle: handle.clone(),
             axis,
             presence: 1.0,
+            surface: None,
         }
     }
 
-    /// Fades the thumb; 0 hides it.
+    /// Fades the thumb; 0 hides it, and below 1 it stands out less than [`Scrollbar::over`] promises.
     pub fn presence(mut self, presence: f32) -> Self {
         self.presence = presence.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Draws a fully shown thumb at 3:1 at rest and 4.5:1 hovered or dragged on `surface`, the fill beneath it where the theme did not paint it; its alpha is ignored.
+    pub fn over(mut self, surface: Hsla) -> Self {
+        self.surface = Some(surface);
         self
     }
 }
@@ -207,7 +189,7 @@ impl RenderOnce for Scrollbar {
         let start = travel * (scrolled / reach).clamp(0.0, 1.0);
         let axis = self.axis;
         let handle = self.handle.clone();
-        let (idle, busy) = (theme.colors.fg.opacity(0.22), theme.colors.fg.opacity(0.42));
+        let (idle, busy) = thumb_fills(&theme.colors, self.surface);
         // Keep the thumb lit and its grab target finger-sized on touch.
         let grab = if theme.touch_mode {
             theme.touch_minimum(Pixels::ZERO)
@@ -317,6 +299,7 @@ pub struct ScrollArea {
     body: SmallVec<[AnyElement; 2]>,
     refreshing: bool,
     on_refresh: Option<scroll_refresh::OnRefresh>,
+    surface: Option<Hsla>,
 }
 
 impl ScrollArea {
@@ -330,6 +313,7 @@ impl ScrollArea {
             body: SmallVec::new(),
             refreshing: false,
             on_refresh: None,
+            surface: None,
         }
     }
 
@@ -362,6 +346,12 @@ impl ScrollArea {
         self.on_refresh = Some(Rc::new(handler));
         self
     }
+
+    /// Draws a fully shown thumb at 3:1 at rest and 4.5:1 hovered or dragged on `surface`, the fill beneath it where the theme did not paint it; its alpha is ignored.
+    pub fn over(mut self, surface: Hsla) -> Self {
+        self.surface = Some(surface);
+        self
+    }
 }
 
 impl Styled for ScrollArea {
@@ -374,27 +364,6 @@ impl ParentElement for ScrollArea {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.body.extend(elements);
     }
-}
-
-fn track_activity(
-    state: &Entity<Activity>,
-    handle: &ScrollHandle,
-    window: &mut Window,
-    cx: &mut App,
-) -> f32 {
-    let offset = handle.offset();
-    if state.read(cx).last != offset {
-        state.update(cx, |activity, _| {
-            activity.last = offset;
-            activity.active_at = Some(Instant::now());
-        });
-    }
-    let fade = motion::duration(motion::SLOW, cx);
-    let presence = presence(state.read(cx), fade);
-    if presence > 0.0 && !state.read(cx).hovered {
-        window.request_animation_frame();
-    }
-    presence
 }
 
 impl RenderOnce for ScrollArea {
@@ -488,10 +457,16 @@ impl RenderOnce for ScrollArea {
                     }),
             )
             .when(self.shadows, |area| area.child(ScrollShadow::new(&handle)))
-            .child(Scrollbar::new("scrollbar-y", &handle, Axis::Vertical).presence(presence))
+            .child(
+                Scrollbar::new("scrollbar-y", &handle, Axis::Vertical)
+                    .presence(presence)
+                    .when_some(self.surface, Scrollbar::over),
+            )
             .when(!self.vertical, |area| {
                 area.child(
-                    Scrollbar::new("scrollbar-x", &handle, Axis::Horizontal).presence(presence),
+                    Scrollbar::new("scrollbar-x", &handle, Axis::Horizontal)
+                        .presence(presence)
+                        .when_some(self.surface, Scrollbar::over),
                 )
             })
     }

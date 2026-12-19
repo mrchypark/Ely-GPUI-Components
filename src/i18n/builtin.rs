@@ -1,4 +1,7 @@
-//! Component copy in English and Chinese, the apps' fallback.
+//! Component copy in English, Chinese, and Korean, the apps' fallback.
+
+#[path = "builtin_ko.rs"]
+mod ko;
 
 /// English, the canonical set; zh-CN mirrors its keys.
 const EN: &[(&str, &str)] = &[
@@ -264,7 +267,11 @@ const ZH_CN: &[(&str, &str)] = &[
 
 /// Ely's message for `key`; English if unshipped, fails if unknown.
 pub(crate) fn builtin(locale: &str, key: &str) -> &'static str {
-    let table = if locale == "zh-CN" { ZH_CN } else { EN };
+    let table = match locale {
+        "zh-CN" => ZH_CN,
+        "ko-KR" => ko::KO,
+        _ => EN,
+    };
     table
         .iter()
         .find_map(|(k, v)| (*k == key).then_some(*v))
@@ -274,12 +281,19 @@ pub(crate) fn builtin(locale: &str, key: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{EN, ZH_CN};
+    use super::{EN, ZH_CN, ko::KO};
 
     #[test]
     fn zh_cn_holds_every_english_key() {
         let zh: std::collections::HashSet<_> = ZH_CN.iter().map(|(key, _)| key).collect();
         assert_eq!(EN.len(), ZH_CN.len());
         assert!(EN.iter().all(|(key, _)| zh.contains(key)));
+    }
+
+    #[test]
+    fn ko_kr_holds_every_english_key() {
+        let ko: std::collections::HashSet<_> = KO.iter().map(|(key, _)| key).collect();
+        assert_eq!(EN.len(), KO.len());
+        assert!(EN.iter().all(|(key, _)| ko.contains(key)));
     }
 }

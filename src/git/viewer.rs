@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::*, relative, transparent_black, uniform_list,
+    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, prelude::*, relative, transparent_black, uniform_list,
 };
 
 use super::{
@@ -233,15 +233,17 @@ impl RenderOnce for DiffViewer {
                         .text_color(colors.fg_subtle)
                         .children(value.map(|value| value.to_string()))
                 };
-                // Changed lines toggle when the owner picks lines.
+                // Changed lines toggle when the owner picks lines; a split row washes them behind.
                 let pick = |element: gpui::Div,
                             own: ElementId,
                             place: Place,
                             line: &DiffLine,
+                            washed: bool,
                             cx: &App|
                  -> gpui::Stateful<gpui::Div> {
                     let picked = selected.contains(&place);
-                    let element = element.when(picked, |element| element.bg(colors.selection));
+                    let element =
+                        element.when(picked && washed, |element| element.bg(colors.selection));
                     match (&on_line, line.kind) {
                         (Some(on_line), LineKind::Added | LineKind::Removed) => {
                             let on_line = on_line.clone();
@@ -270,10 +272,6 @@ impl RenderOnce for DiffViewer {
                             at: &str,
                             cx: &App|
                  -> AnyElement {
-                    let (wash, _) = line.map_or(
-                        (Some(colors.hover.opacity(0.5)), colors.hover),
-                        |(_, line)| washes(line.kind, &colors),
-                    );
                     let own = ElementId::from(SharedString::from(at.to_string()));
                     let element = div()
                         .flex_1()
@@ -283,7 +281,6 @@ impl RenderOnce for DiffViewer {
                         .items_center()
                         .gap_2()
                         .overflow_hidden()
-                        .when_some(wash, |side, wash| side.bg(wash))
                         .child(number(shown))
                         .children(line.map(|(_, line)| {
                             div()
@@ -292,11 +289,36 @@ impl RenderOnce for DiffViewer {
                         }));
                     match line {
                         Some((place, line)) => {
-                            pick(element, own, *place, line, cx).into_any_element()
+                            pick(element, own, *place, line, false, cx).into_any_element()
                         }
                         None => element.id(own).into_any_element(),
                     }
                 };
+                // Split washes sit behind both sides and bleed into the row's 1px border so colored rows touch.
+                let hairline = Pixels::from(1.0);
+                let pair_background =
+                    |left_wash: Option<Hsla>, right_wash: Option<Hsla>| -> AnyElement {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .top(-hairline)
+                            .bottom(-hairline)
+                            .flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .when_some(left_wash, |side, wash| side.bg(wash)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .when_some(right_wash, |side, wash| side.bg(wash)),
+                            )
+                            .into_any_element()
+                    };
                 range
                     .map(|ix| {
                         let row = div()
@@ -336,7 +358,7 @@ impl RenderOnce for DiffViewer {
                                     LineKind::Removed => "−",
                                 };
                                 let row = row.gap_2().when_some(wash, |row, wash| row.bg(wash));
-                                pick(row, ElementId::from(ix), *place, line, cx)
+                                pick(row, ElementId::from(ix), *place, line, true, cx)
                                     .child(number(line.old))
                                     .child(number(line.new))
                                     .child(
@@ -356,8 +378,20 @@ impl RenderOnce for DiffViewer {
                                     left.as_ref().map(|(_, line)| line),
                                     right.as_ref().map(|(_, line)| line),
                                 );
+                                let pair_wash = |line: Option<&(Place, DiffLine)>| match line {
+                                    Some((place, _)) if selected.contains(place) => {
+                                        Some(colors.selection)
+                                    }
+                                    Some((_, line)) => washes(line.kind, &colors).0,
+                                    None => Some(colors.hover.opacity(0.5)),
+                                };
                                 row.id(ix)
+                                    .relative()
                                     .gap_1()
+                                    .child(pair_background(
+                                        pair_wash(left.as_ref()),
+                                        pair_wash(right.as_ref()),
+                                    ))
                                     .child(side(left.as_ref(), old, &format!("left-{ix}"), cx))
                                     .child(side(right.as_ref(), new, &format!("right-{ix}"), cx))
                                     .into_any_element()
