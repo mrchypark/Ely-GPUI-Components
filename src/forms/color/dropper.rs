@@ -107,6 +107,7 @@ impl RenderOnce for EyeDropper {
 
 /// An `NSColor` as sRGB, or `None` when AppKit cannot convert it.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 unsafe fn read_srgb(color: cocoa::base::id) -> Option<gpui::Rgba> {
     use cocoa::base::{id, nil};
     use objc::{class, msg_send, sel, sel_impl};
@@ -133,6 +134,7 @@ unsafe fn read_srgb(color: cocoa::base::id) -> Option<gpui::Rgba> {
 
 /// Opens AppKit's color sampler; its answer comes back on the main thread.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn sample(window: AnyWindowHandle, cx: AsyncApp, on_pick: Option<OnColor>) {
     use block::ConcreteBlock;
     use cocoa::base::{id, nil};

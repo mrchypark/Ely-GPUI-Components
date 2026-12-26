@@ -93,6 +93,7 @@ impl RenderOnce for ShareButton {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 mod mac {
     use anyhow::{Context as _, bail};
     use cocoa::{

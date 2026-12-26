@@ -70,6 +70,7 @@ pub fn dock_badge() -> anyhow::Result<Option<String>> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 mod mac {
     use std::{ffi::CStr, sync::Once};
 
