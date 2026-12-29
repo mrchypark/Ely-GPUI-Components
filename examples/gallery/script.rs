@@ -265,6 +265,7 @@ fn send(
 
 /// Queues a real mouse event on this app. No permission needed.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn post(kind: Mouse, x: f64, y: f64, number: u32) -> Result<()> {
     use cocoa::{
         appkit::{NSApp, NSApplication, NSEvent, NSEventModifierFlags, NSEventType},
@@ -306,6 +307,7 @@ fn post(kind: Mouse, x: f64, y: f64, number: u32) -> Result<()> {
 
 /// A built event reports button zero, and gpui reads the number, so a right click sets it.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 unsafe fn right_button(event: cocoa::base::id) -> cocoa::base::id {
     use objc::{class, msg_send, sel, sel_impl};
     unsafe extern "C" {
@@ -321,6 +323,7 @@ unsafe fn right_button(event: cocoa::base::id) -> cocoa::base::id {
 
 /// Queues a real key event on a window of this app; AppKit popovers take Escape this way.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn post_key(number: u32, down: bool, text: &str, code: u16) -> Result<()> {
     use cocoa::{
         appkit::{NSApp, NSApplication, NSEvent, NSEventModifierFlags, NSEventType},
@@ -359,6 +362,7 @@ fn post_key(_: u32, _: bool, _: &str, _: u16) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 /// Cancels a key file panel; false while none is key.
 fn cancel_panel() -> Result<bool> {
     use cocoa::{
@@ -387,6 +391,7 @@ fn cancel_panel() -> Result<bool> {
 
 /// Runs `performClose:` on a window, which asks before closing.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn perform_close(number: u32) -> Result<()> {
     use cocoa::{
         appkit::NSApp,

@@ -92,6 +92,7 @@ async fn shoot_all(
 
 /// A gpui window's AppKit window.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn native(window: &Window) -> Result<cocoa::base::id> {
     use cocoa::base::id;
     use objc::{msg_send, sel, sel_impl};
@@ -116,6 +117,7 @@ pub fn number(window: &Window) -> Result<u32> {
 
 /// Takes posted mouse moves; a tracking area takes real ones.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn take_posted_moves(window: &Window) -> Result<()> {
     use cocoa::{appkit::NSWindow, base::YES};
 
