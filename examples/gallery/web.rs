@@ -106,11 +106,18 @@ pub fn start() {
             if let Some(choice) = EARLY.take() {
                 start.choice = choice;
             }
-            let window = match launch(start, cx) {
-                Ok(window) => window,
-                Err(error) => return log::error!("gallery: {error:#}"),
-            };
-            HOST.with(|host| *host.borrow_mut() = Some((cx.to_async(), window)));
+            let app = cx.to_async();
+            let opened = launch(start, cx);
+            cx.spawn(async move |cx| match opened.await {
+                Ok(window) => {
+                    HOST.with(|host| *host.borrow_mut() = Some((app, window)));
+                    if let Some(choice) = EARLY.take() {
+                        cx.update(|cx| choose(window, choice, cx));
+                    }
+                }
+                Err(error) => log::error!("gallery: {error:#}"),
+            })
+            .detach();
         });
 }
 

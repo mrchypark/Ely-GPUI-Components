@@ -175,6 +175,7 @@ fn sample(_: AnyWindowHandle, _: AsyncApp, _: Option<OnColor>) {
 }
 
 #[cfg(all(test, target_os = "macos"))]
+#[allow(deprecated)]
 mod tests {
     use cocoa::base::id;
     use objc::{class, msg_send, sel, sel_impl};

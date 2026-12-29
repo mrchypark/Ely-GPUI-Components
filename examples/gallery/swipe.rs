@@ -29,6 +29,7 @@ pub fn swipe(
 
 /// Sends a real trackpad scroll to the window, sideways by `across` points, with its phase. Quartz scrolls carry no window, so AppKit reads their location as window points and the window takes them directly.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn post_scroll(x: f64, y: f64, across: f32, phase: i64, number: u32) -> Result<()> {
     use cocoa::{
         appkit::NSApp,
