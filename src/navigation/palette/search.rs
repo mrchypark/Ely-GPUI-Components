@@ -1,4 +1,4 @@
-use super::{Group, Palette, Row, query_field};
+use super::{Group, Palette, PaletteChrome, Row, query_field};
 use crate::{
     forms::{Choice, OnValue, Run},
     i18n,
@@ -9,6 +9,22 @@ use std::rc::Rc;
 
 pub(crate) type Search = Rc<dyn Fn(&str) -> Vec<(SharedString, Vec<Choice>)>>;
 
+/// A category filter chip shown beneath the search field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchFilter {
+    pub value: SharedString,
+    pub label: SharedString,
+}
+
+impl SearchFilter {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
 /// Searches through the owner's function, which answers a query with results grouped by where they were found. Matches are marked.
 #[derive(IntoElement)]
 pub struct SearchPalette {
@@ -17,6 +33,10 @@ pub struct SearchPalette {
     search: Search,
     selected: Option<SharedString>,
     disabled: bool,
+    filters: Vec<SearchFilter>,
+    active_filter: Option<SharedString>,
+    on_filter: Option<OnValue>,
+    show_footer: bool,
     on_open: Option<OnValue>,
     on_close: Run,
 }
@@ -34,6 +54,10 @@ impl SearchPalette {
             usable_bounds: None,
             selected: None,
             disabled: false,
+            filters: Vec::new(),
+            active_filter: None,
+            on_filter: None,
+            show_footer: true,
             on_open: None,
             on_close: Rc::new(on_close),
         }
@@ -57,6 +81,33 @@ impl SearchPalette {
         self
     }
 
+    /// Category filter chips rendered under the search input.
+    pub fn filters(mut self, filters: impl IntoIterator<Item = SearchFilter>) -> Self {
+        self.filters = filters.into_iter().collect();
+        self
+    }
+
+    /// Value of the currently active category filter chip.
+    pub fn active_filter(mut self, value: impl Into<SharedString>) -> Self {
+        self.active_filter = Some(value.into());
+        self
+    }
+
+    /// Called when the user selects a category filter chip.
+    pub fn on_filter(
+        mut self,
+        handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_filter = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows or hides the desktop keyboard hint footer and header Esc cap (defaults to `true`).
+    pub fn show_footer(mut self, show: bool) -> Self {
+        self.show_footer = show;
+        self
+    }
+
     /// Current usable rectangle in logical window coordinates.
     pub fn usable_bounds(mut self, bounds: Bounds<Pixels>) -> Self {
         self.usable_bounds = Some(bounds);
@@ -75,6 +126,10 @@ impl SearchPalette {
             usable_bounds: None,
             selected: None,
             disabled: false,
+            filters: Vec::new(),
+            active_filter: None,
+            on_filter: None,
+            show_footer: true,
             on_open,
             on_close,
         }
@@ -132,7 +187,14 @@ impl SearchPalette {
 }
 
 impl RenderOnce for SearchPalette {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.palette(window, cx).overlay(window, cx)
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chrome = PaletteChrome {
+            filters: std::mem::take(&mut self.filters),
+            active_filter: self.active_filter.take(),
+            on_filter: self.on_filter.take(),
+            footer: self.show_footer,
+            polished_rows: true,
+        };
+        self.palette(window, cx).overlay_with(chrome, window, cx)
     }
 }

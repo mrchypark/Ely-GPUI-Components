@@ -1,11 +1,13 @@
 use std::ops::Range;
 
 use gpui::{
-    Context, FocusHandle, IntoElement, KeyBinding, KeyUpEvent, Keystroke, ParentElement, Render,
-    SharedString, TestAppContext, VisualTestContext, Window, prelude::*,
+    Context, FocusHandle, IntoElement, KeyBinding, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    ParentElement, Render, SharedString, TestAppContext, VisualTestContext, Window, prelude::*,
 };
 
-use super::{Command, CommandPalette, Fit, QuickOpen, QuickSwitcher, SearchPalette, fuzzy};
+use super::{
+    Command, CommandPalette, Fit, QuickOpen, QuickSwitcher, SearchFilter, SearchPalette, fuzzy,
+};
 use crate::{
     buttons::Button,
     forms::Choice,
@@ -285,4 +287,144 @@ fn an_opening_palette_rises_in_the_box_its_scrim_centers(cx: &mut TestAppContext
         lift > gpui::px(0.0) && lift < crate::motion::NUDGE * 0.75,
         "the box grows with the rise, so the card starts half a nudge low: {lift:?}"
     );
+}
+
+struct FilteredHost {
+    root: FocusHandle,
+    open: bool,
+    filter: SharedString,
+    show_footer: bool,
+    picked: Option<SharedString>,
+    closed: usize,
+}
+
+impl Render for FilteredHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (view_filter, view_pick, view_close) = (cx.entity(), cx.entity(), cx.entity());
+        let active = self.filter.clone();
+        let palette = SearchPalette::new(
+            "filtered-search",
+            move |query| {
+                let mut groups = Vec::new();
+                if active.as_ref() == "all" || active.as_ref() == "docs" {
+                    let docs: Vec<Choice> = [
+                        Choice::new("doc-tokens", "Design tokens").note("Semantic palette"),
+                        Choice::new("doc-motion", "Motion guide").note("Spring timings"),
+                    ]
+                    .into_iter()
+                    .filter(|c| query.is_empty() || c.label.to_lowercase().contains(query))
+                    .collect();
+                    groups.push(("Docs".into(), docs));
+                }
+                if active.as_ref() == "all" || active.as_ref() == "api" {
+                    let api: Vec<Choice> = [
+                        Choice::new("api-search", "SearchPalette").note("Grouped search"),
+                        Choice::new("api-filter", "SearchFilter").note("Category chip"),
+                    ]
+                    .into_iter()
+                    .filter(|c| query.is_empty() || c.label.to_lowercase().contains(query))
+                    .collect();
+                    groups.push(("API".into(), api));
+                }
+                groups
+            },
+            move |_, cx| {
+                view_close.update(cx, |host, cx| {
+                    host.open = false;
+                    host.closed += 1;
+                    cx.notify();
+                });
+            },
+        )
+        .filters([
+            SearchFilter::new("all", "All"),
+            SearchFilter::new("docs", "Docs"),
+            SearchFilter::new("api", "API"),
+        ])
+        .active_filter(self.filter.clone())
+        .on_filter(move |value, _, cx| {
+            let value = value.clone();
+            view_filter.update(cx, |host, cx| {
+                host.filter = value;
+                cx.notify();
+            });
+        })
+        .show_footer(self.show_footer)
+        .on_open(move |value, _, cx| {
+            let value = value.clone();
+            view_pick.update(cx, |host, _| host.picked = Some(value));
+        });
+
+        FocusScope::new(&self.root)
+            .size_full()
+            .when(self.open, |host| host.child(palette))
+    }
+}
+
+#[gpui::test]
+fn search_filters_switch_results_reset_cursor_and_keep_input_focus(cx: &mut TestAppContext) {
+    setup(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| FilteredHost {
+        root: cx.focus_handle(),
+        open: true,
+        filter: "all".into(),
+        show_footer: true,
+        picked: None,
+        closed: 0,
+    });
+    settle(cx);
+
+    // Move cursor to the second row before switching filter.
+    cx.simulate_keystrokes("down");
+    settle(cx);
+
+    // Click the "API" filter chip (`palette-filter-2`).
+    let api_chip = cx
+        .debug_bounds("palette-filter-2")
+        .expect("API filter chip")
+        .center();
+    cx.simulate_mouse_down(api_chip, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(api_chip, MouseButton::Left, Modifiers::none());
+    settle(cx);
+
+    assert_eq!(view.read_with(cx, |h, _| h.filter.clone()), "api");
+
+    // Input must remain focused and cursor reset to row 0 ("api-search").
+    press("enter", cx);
+    assert_eq!(
+        view.read_with(cx, |h, _| (h.open, h.picked.clone())),
+        (false, Some("api-search".into()))
+    );
+}
+
+#[gpui::test]
+fn search_footer_close_dismisses_and_show_footer_hides_chrome(cx: &mut TestAppContext) {
+    setup(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| FilteredHost {
+        root: cx.focus_handle(),
+        open: true,
+        filter: "all".into(),
+        show_footer: true,
+        picked: None,
+        closed: 0,
+    });
+    settle(cx);
+
+    let close_at = cx
+        .debug_bounds("palette-footer-close")
+        .expect("desktop footer close button")
+        .center();
+    cx.simulate_mouse_down(close_at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(close_at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_eq!(view.read_with(cx, |h, _| (h.open, h.closed)), (false, 1));
+
+    view.update(cx, |host, cx| {
+        host.open = true;
+        host.show_footer = false;
+        cx.notify();
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("palette-footer").is_none());
+    assert!(cx.debug_bounds("palette-footer-close").is_none());
 }

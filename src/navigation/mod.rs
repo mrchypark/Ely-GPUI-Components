@@ -25,7 +25,7 @@ pub use nav::{NavGroup, NavItem};
 pub use overflow::TabOverflowMenu;
 pub use pages::{LoadMore, Pagination};
 pub use palette::{
-    Command, CommandPalette, QuickLauncher, QuickOpen, QuickSwitcher, SearchPalette,
+    Command, CommandPalette, QuickLauncher, QuickOpen, QuickSwitcher, SearchFilter, SearchPalette,
 };
 pub use steps::{Steps, Wizard};
 pub use tabs::{TabPlacement, Tabs};
