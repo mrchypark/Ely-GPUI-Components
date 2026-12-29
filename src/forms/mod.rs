@@ -11,6 +11,7 @@ mod combobox;
 mod date;
 mod expression;
 mod files;
+mod form_grid;
 mod glyphs;
 mod group;
 mod hotkey;
@@ -71,6 +72,7 @@ pub(crate) use date::{
 pub use expression::{ExpressionInput, evaluate, expression_highlights};
 pub use files::{DropZone, FileInput, PICTURES};
 pub(crate) use files::{browse, dropped};
+pub use form_grid::FormGrid;
 pub(crate) use glyphs::emoji_found;
 pub use glyphs::{EmojiPicker, IconPicker};
 pub use group::{InputAddon, InputGroup};
