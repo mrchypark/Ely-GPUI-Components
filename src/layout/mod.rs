@@ -4,6 +4,7 @@ mod floating;
 mod grid;
 mod narrow;
 mod page;
+mod page_header;
 mod panes;
 mod responsive;
 #[cfg(all(test, feature = "test-support"))]
@@ -32,6 +33,7 @@ pub use grid::{Masonry, SimpleGrid};
 pub(crate) use grid::{columns_for, fit};
 pub(crate) use narrow::{measure_width, text_width};
 pub use page::{AppShell, MasterDetail, Page};
+pub use page_header::{FilterBar, PageHeader};
 pub use panes::{PaneGroup, PaneId, PaneLayout};
 pub use responsive::{
     ViewportInsets, is_compact, keyboard_clear_bounds, keyboard_reveal_region, overlay_bounds,

@@ -14,6 +14,7 @@ mod records;
 mod spark;
 mod stars;
 mod stat;
+mod status_dot;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
 mod timeline;
@@ -37,5 +38,6 @@ pub use spark::Sparkline;
 pub use stars::Stars;
 pub(crate) use stars::star;
 pub use stat::{KpiCard, Statistic, TrendIndicator};
+pub use status_dot::StatusDot;
 pub use timeline::{Timeline, TimelineItem};
 pub use watermark::Watermark;
