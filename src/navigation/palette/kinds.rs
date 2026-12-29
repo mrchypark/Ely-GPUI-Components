@@ -11,7 +11,7 @@ use crate::{
 };
 
 pub(crate) use super::search::Search;
-pub use super::search::SearchPalette;
+pub use super::search::{SearchFilter, SearchPalette};
 
 /// Items that fit `query`, best first; ties go to the shorter text, then the given order.
 fn ranked<T>(

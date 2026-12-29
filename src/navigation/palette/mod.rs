@@ -1,3 +1,4 @@
+mod chrome;
 mod kinds;
 mod launcher;
 mod search;
@@ -11,9 +12,9 @@ mod wrapper_tests;
 use std::rc::Rc;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ElementId, Entity, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*,
+    Animation, AnimationExt, AnyElement, App, Bounds, ElementId, Entity, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*,
 };
 
 use crate::{
@@ -23,19 +24,22 @@ use crate::{
     overlays::{tooltip_available, tooltip_has_room},
     primitives::{Backdrop, FocusScope, Icon, IconName, Takeover, give_back, take_focus},
     theme::{ActiveTheme, ControlSize, Elevation, IconSize, Radius, TextSize},
+    typography::Kbd,
 };
 
-pub use kinds::{Command, CommandPalette, QuickOpen, QuickSwitcher, SearchPalette};
+pub(crate) use chrome::PaletteChrome;
+pub use kinds::{Command, CommandPalette, QuickOpen, QuickSwitcher, SearchFilter, SearchPalette};
 pub use launcher::QuickLauncher;
 
 mod fit;
 pub(crate) use fit::{Fit, Group, Row, fuzzy, marked};
 
-/// The row under the keyboard, the query it was set for, and the list's scroll.
+/// The row under the keyboard, the query/filter it was set for, and the list's scroll.
 #[derive(Default)]
 struct Cursor {
     at: usize,
     query: Option<String>,
+    filter: Option<String>,
     scroll: ScrollHandle,
 }
 
@@ -79,7 +83,16 @@ struct Visibility {
 
 impl Palette {
     /// Over a scrim; a click on it closes. Tab stays inside, and focus returns on every close.
-    pub(crate) fn overlay(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    pub(crate) fn overlay(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.overlay_with(PaletteChrome::default(), window, cx)
+    }
+
+    pub(crate) fn overlay_with(
+        mut self,
+        chrome: PaletteChrome,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         self.usable_bounds = tooltip_available(self.usable_bounds, cx.theme().touch_mode, window);
         let visible = window.use_keyed_state((self.id.clone(), "visibility"), cx, |_, _| {
             Visibility::default()
@@ -131,12 +144,25 @@ impl Palette {
                 backdrop.content_bounds(area)
             })
             .on_dismiss(move |window, cx| close(window, cx))
-            .child(FocusScope::new(&scope).trap().child(self.card(window, cx)))
+            .child(
+                FocusScope::new(&scope)
+                    .trap()
+                    .child(self.card_with(chrome, window, cx)),
+            )
             .into_any_element()
     }
 
     /// The card alone, as in a window of its own.
     pub(crate) fn card(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.card_with(PaletteChrome::default(), window, cx)
+    }
+
+    pub(crate) fn card_with(
+        self,
+        chrome: PaletteChrome,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         let cursor =
             window.use_keyed_state((self.id.clone(), "cursor"), cx, |_, _| Cursor::default());
         let values: Vec<SharedString> = self
@@ -150,7 +176,10 @@ impl Palette {
             .collect();
         let count = values.len();
         let text = self.input.read(cx).text().to_string();
-        if cursor.read(cx).query.as_deref() != Some(text.as_str()) {
+        let active_filter = chrome.active_filter.as_ref().map(|v| v.to_string());
+        if cursor.read(cx).query.as_deref() != Some(text.as_str())
+            || cursor.read(cx).filter != active_filter
+        {
             let fallback = self.start.min(count.saturating_sub(1));
             let start = self
                 .selected
@@ -166,6 +195,7 @@ impl Palette {
             cursor.update(cx, |cursor, _| {
                 cursor.at = start;
                 cursor.query = Some(text);
+                cursor.filter = active_filter;
                 cursor.scroll.set_offset(Point::default());
             });
         }
@@ -226,26 +256,29 @@ impl Palette {
         let theme = cx.theme();
         let touch = theme.touch_mode;
         let colors = &theme.colors;
+        let polished_rows = chrome.polished_rows;
+        let show_footer = chrome.footer && !touch;
+        let row_base_height = theme
+            .control_height(ControlSize::Lg)
+            .to_pixels(window.rem_size());
+        let row_height = theme.touch_minimum(if polished_rows {
+            row_base_height.max(gpui::rems(2.5).to_pixels(window.rem_size()))
+        } else {
+            row_base_height
+        });
         let mut children: Vec<AnyElement> = Vec::with_capacity(slot);
         let mut ix = 0;
+        let mut first_group = true;
         for group in self.groups {
             if let Some(title) = group.title {
-                children.push(
-                    div()
-                        .px_2()
-                        .pt_3()
-                        .pb_1()
-                        .text_size(theme.text_size(TextSize::Xs))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.fg_subtle)
-                        .child(title)
-                        .into_any_element(),
-                );
+                children.push(chrome::group_heading(title, polished_rows, first_group, cx));
             }
+            first_group = false;
             for row in group.rows {
                 let (here, pick, hover) = (ix, pick.clone(), cursor.clone());
                 let completed = pick.clone();
                 let disabled = !enabled[ix];
+                let active = ix == at && !disabled;
                 children.push(
                     div()
                         .id(("row", ix))
@@ -253,18 +286,16 @@ impl Palette {
                         .role(Role::ListBoxOption)
                         .aria_selected(ix == at)
                         .aria_label(row.name.clone())
+                        .relative()
                         .flex()
                         .flex_none()
                         .items_center()
                         .gap_3()
-                        .h(theme.touch_minimum(
-                            theme
-                                .control_height(ControlSize::Lg)
-                                .to_pixels(window.rem_size()),
-                        ))
-                        .px_2()
+                        .h(row_height)
+                        .when(polished_rows, |row| row.pl_3().pr_2())
+                        .when(!polished_rows, |row| row.px_2())
                         .rounded(theme.radius(Radius::Md))
-                        .when(ix == at && !disabled, |row| row.bg(colors.hover))
+                        .when(active, |row| row.bg(colors.hover))
                         .when(disabled, |row| row.opacity(0.5))
                         .when(!disabled, |row| row.cursor_pointer())
                         .on_mouse_move(move |_, _, cx| {
@@ -293,8 +324,11 @@ impl Palette {
                                 completed(here, window, cx);
                             })
                         })
+                        .when(polished_rows && active, |line| {
+                            line.child(chrome::active_accent_bar(cx))
+                        })
                         .when_some(row.icon, |line, icon| {
-                            line.child(Icon::new(icon).size(IconSize::Sm).color(colors.fg_muted))
+                            line.child(chrome::row_icon(icon, active, polished_rows, cx))
                         })
                         .child(
                             div()
@@ -325,6 +359,17 @@ impl Palette {
                 ix += 1;
             }
         }
+        let filter_bar = chrome::filter_bar(
+            &self.id,
+            chrome.filters,
+            chrome.active_filter,
+            chrome.on_filter,
+            self.input.read(cx).focus().clone(),
+            window,
+            cx,
+        );
+        let footer_bar =
+            show_footer.then(|| chrome::footer_bar(&self.id, self.on_close.clone(), cx));
         let dismiss = self.on_close.clone();
         let (up, down, escape) = (go.clone(), go, self.on_close);
         let (enter, chosen) = (pick, cursor.clone());
@@ -392,6 +437,9 @@ impl Palette {
                             .color(colors.fg_subtle),
                     )
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
+                    .when(show_footer, |header| {
+                        header.child(div().flex().flex_none().child(Kbd::literal("Esc")))
+                    })
                     .when(touch, |header| {
                         header.child(
                             div().flex().flex_none().child(
@@ -406,6 +454,7 @@ impl Palette {
                         )
                     }),
             )
+            .when_some(filter_bar, |card, bar| card.child(bar))
             .child(
                 div()
                     .id((self.id.clone(), "list"))
@@ -429,7 +478,8 @@ impl Palette {
                                 .child(self.empty),
                         )
                     }),
-            );
+            )
+            .when_some(footer_bar, |card, bar| card.child(bar));
         if self.usable_bounds.is_some() {
             return card.into_any_element();
         }
