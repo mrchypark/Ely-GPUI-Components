@@ -1,6 +1,7 @@
 mod bottom_bar;
 mod editor_tabs_touch;
 mod menu_touch;
+mod nav_group;
 mod pages;
 mod stale;
 mod tabs;
